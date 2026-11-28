@@ -1,0 +1,13 @@
+{
+ "env": {
+  "node": "v24.16.0",
+  "viewport": "844x390",
+  "dpr": 1,
+  "date": "2026-11-21T14:25:56.187Z"
+ },
+ "boot": [],
+ "heap": null,
+ "swOfflineMs": null,
+ "marathon": null,
+ "swUpgrade": null
+}
