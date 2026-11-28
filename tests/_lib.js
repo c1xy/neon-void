@@ -105,13 +105,14 @@ function extractBlock(src, startMarker, endMarker, endInclusive) {
 }
 
 /* ---- 沙箱：提取出的真实代码 + 可注入环境 ---- */
-const SANDBOX_DECLS = ['CL', 'B64U', 'BOUNTY_VER', 'BOUNTY_LEGACY', 'DUEL_VER', 'DUEL_CAPS', 'RKN',
-  'UPGRADES', 'SHADOW_DAYS', 'SHADOW_MAXSamples', 'EB_CAP', 'RG', 'RGI', 'pad', 'RSTATE'];
+const SANDBOX_DECLS = ['CL', 'B64U', 'BOUNTY_VER', 'BOUNTY_LEGACY', 'DUEL_VER', 'DUEL_LEGACY', 'DUEL_CAPS', 'RKN',
+  'UPGRADES', 'SYNERGIES', 'SHADOW_DAYS', 'SHADOW_MAXSamples', 'EB_CAP', 'RG', 'RGI', 'pad', 'RSTATE'];
 const SANDBOX_FNS = ['b64uEnc', 'b64uDec', 'bountyPack', 'bountyUnpack', 'rushPack', 'rushUnpack', 'rushValid',
   'duelPack', 'duelUnpack', 'duelScorePack', 'duelScoreUnpack', 'duelSeedText',
   'parseHashBounty', 'parseHashRush', 'parseHashDuel', 'parseHashDuelRes',
   'srand', 'rnd', 'dailySeed', 'dateStr', 'overTitle', 'setTier', 'ghostStats',
-  'sanitizeDstat', 'sanitizeShadow', 'sanitizeDuels'];
+  'sanitizeDstat', 'sanitizeShadow', 'sanitizeDuels',
+  'weekKey', 'weekSeed', 'weeklyDeck']; // [R21-WEEKLY] 周维度种子/构筑进沙箱（可注入 Date，跨周用例可跑）
 
 function buildSandbox(env) {
   const src = getSource();
@@ -123,7 +124,9 @@ function buildSandbox(env) {
     '  duelPack, duelUnpack, duelScorePack, duelScoreUnpack, duelSeedText,\n' +
     '  parseHashBounty, parseHashRush, parseHashDuel, parseHashDuelRes,\n' +
     '  srand, rnd, RG, RGI, dailySeed, dateStr, pad, overTitle, setTier, ghostStats,\n' +
-    '  sanitizeDstat, sanitizeShadow, sanitizeDuels, ebCap: () => EB_CAP, upgrades: UPGRADES };\n';
+    '  sanitizeDstat, sanitizeShadow, sanitizeDuels,\n' +
+    '  weekKey, weekSeed, weeklyDeck, synergies: SYNERGIES,\n' +
+    '  ebCap: () => EB_CAP, upgrades: UPGRADES };\n';
   const factory = new Function('G', 'toast', 'location', 'Date', 'localStorage', body);
   const G = env.G || {};
   const toasts = [];

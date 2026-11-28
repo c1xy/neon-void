@@ -1,0 +1,277 @@
+{
+ "env": {
+  "node": "v24.16.0",
+  "viewport": "844x390",
+  "dpr": 1,
+  "date": "2026-11-28T19:08:28.131Z"
+ },
+ "boot": [
+  {
+   "form": "classic",
+   "ready": "playing",
+   "snapMs": 268,
+   "bootMs": 321
+  },
+  {
+   "form": "endless",
+   "ready": "playing",
+   "snapMs": 267,
+   "bootMs": 311
+  },
+  {
+   "form": "boss",
+   "ready": "playing",
+   "snapMs": 271,
+   "bootMs": 384
+  },
+  {
+   "form": "chaos",
+   "ready": "playing",
+   "snapMs": 280,
+   "bootMs": 327
+  },
+  {
+   "form": "daily",
+   "ready": "playing",
+   "snapMs": 261,
+   "bootMs": 316
+  },
+  {
+   "form": "versus",
+   "ready": "playing",
+   "snapMs": 291,
+   "bootMs": 398
+  },
+  {
+   "form": "graze",
+   "ready": "playing",
+   "snapMs": 259,
+   "bootMs": 306
+  },
+  {
+   "form": "ghost",
+   "ready": "ghost",
+   "snapMs": 240,
+   "bootMs": 242
+  },
+  {
+   "form": "brb",
+   "ready": "brb",
+   "snapMs": 278,
+   "bootMs": 336
+  },
+  {
+   "form": "duel",
+   "ready": "duel",
+   "snapMs": 273,
+   "bootMs": 386
+  },
+  {
+   "form": "duelres",
+   "ready": "duelres",
+   "snapMs": 258,
+   "bootMs": 261
+  }
+ ],
+ "heap": {
+  "startMB": 3.16,
+  "endGCMB": 4.03,
+  "growthMB": 0.88,
+  "samples": [
+   {
+    "t": 0,
+    "mb": 3.16
+   },
+   {
+    "t": 5,
+    "mb": 3.99
+   },
+   {
+    "t": 10,
+    "mb": 3.74
+   },
+   {
+    "t": 15,
+    "mb": 3.94
+   },
+   {
+    "t": 20,
+    "mb": 4.18
+   },
+   {
+    "t": 25,
+    "mb": 3.88
+   },
+   {
+    "t": 30,
+    "mb": 4.78
+   }
+  ]
+ },
+ "swOfflineMs": 33,
+ "marathon": {
+  "games": 10,
+  "heapStartMB": 2.44,
+  "heapEndGCMB": 4.45,
+  "growthMB": 2.02,
+  "samples": [
+   {
+    "game": "start",
+    "mb": 2.44
+   },
+   {
+    "game": "classic",
+    "mb": 3.65
+   },
+   {
+    "game": "endless",
+    "mb": 4.23
+   },
+   {
+    "game": "boss",
+    "mb": 3.68
+   },
+   {
+    "game": "chaos",
+    "mb": 4.63
+   },
+   {
+    "game": "graze",
+    "mb": 4.36
+   },
+   {
+    "game": "versus",
+    "mb": 4.36
+   },
+   {
+    "game": "daily",
+    "mb": 4.7
+   },
+   {
+    "game": "duel",
+    "mb": 4.34
+   },
+   {
+    "game": "ghost",
+    "mb": 4.54
+   },
+   {
+    "game": "brb",
+    "mb": 3.95
+   }
+  ],
+  "pageerrors": 0,
+  "perGame": [
+   {
+    "tag": "classic",
+    "mode": "classic",
+    "score": 100,
+    "wave": 1,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 4591
+   },
+   {
+    "tag": "endless",
+    "mode": "endless",
+    "score": 100,
+    "wave": 1,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 4184
+   },
+   {
+    "tag": "boss",
+    "mode": "boss",
+    "score": 0,
+    "wave": 1,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 4184
+   },
+   {
+    "tag": "chaos",
+    "mode": "chaos",
+    "score": 200,
+    "wave": 1,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 4210
+   },
+   {
+    "tag": "graze",
+    "mode": "graze",
+    "score": 0,
+    "wave": 1,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 4201
+   },
+   {
+    "tag": "versus",
+    "mode": "versus",
+    "score": 15,
+    "wave": 0,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 4195
+   },
+   {
+    "tag": "daily",
+    "mode": "daily",
+    "score": 400,
+    "wave": 1,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 4217
+   },
+   {
+    "tag": "duel",
+    "mode": "duel",
+    "score": 200,
+    "wave": 1,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 3918
+   },
+   {
+    "tag": "ghost",
+    "mode": "ghost",
+    "score": 0,
+    "wave": 4,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 3968
+   },
+   {
+    "tag": "brb",
+    "mode": "brb",
+    "score": 0,
+    "wave": 1,
+    "kills": 1,
+    "levels": 0,
+    "gates": 0,
+    "ms": 3931
+   }
+  ],
+  "offlineMs": 55
+ },
+ "swUpgrade": {
+  "old": "neon-void-upg-old",
+  "new": "neon-void-upg-new",
+  "takeoverMs": 2654,
+  "keys": [
+   "neon-void-upg-new"
+  ],
+  "docNew": true
+ }
+}

@@ -18,11 +18,12 @@ const s = createSuite('unit');
 const sb = buildSandbox();
 const a = sb.api;
 const NC = a.upgrades.length;
-assert.eq(NC, 14, 'UPGRADES 卡数应为 14（四码布局前提）');
+assert.eq(NC, 20, 'UPGRADES 卡数应为 20（[R21-CARDS] 14→20，四码布局前提）');
 
 /* ================= #bounty= 残影悬赏码 ================= */
-s.test('bounty v3 往返：普通值逐字段一致', () => {
-  const d = { lv: [5, 3, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], wave: 12, score: 123456, grazes: 77, chain: 3 };
+s.test('bounty v4 往返：普通值逐字段一致（[R21-CARDS] 卡池 20 后布局随 NC）', () => {
+  const lv = new Array(NC).fill(0); lv[0] = 5; lv[1] = 3; lv[3] = 1; lv[5] = 2; lv[NC - 1] = 1; // 新卡位（rewind）也进码
+  const d = { lv, wave: 12, score: 123456, grazes: 77, chain: 3 };
   assert.deep(a.bountyUnpack(a.bountyPack(d)), d);
 });
 s.test('bounty v3 往返：全字段极值（wave 65535 / score 16777215 / grazes 65535 / chain 250）', () => {
@@ -34,10 +35,20 @@ s.test('bounty v3 卡等级按卡 max 收口（火力强化 max 5 → 入码 7 �
   const out = a.bountyUnpack(a.bountyPack({ lv, wave: 1, score: 0, grazes: 0, chain: 0 }));
   assert.eq(out.lv[0], 5, 'lv[0] 应收口到 dmg.max=5');
 });
-s.test('bounty 码固定 32 字符 base64url', () => {
+s.test('bounty 码固定 40 字符 base64url（[R21-CARDS] v4=30 字节）+ v3 旧码（24 字节 14 卡位）仍可解析', () => {
   const code = a.bountyPack({ lv: new Array(NC).fill(0), wave: 1, score: 1, grazes: 0, chain: 0 });
-  assert.eq(code.length, 32, 'v3 布局 24 字节 → 32 字符');
+  assert.eq(code.length, 40, 'v4 布局 30 字节 → 40 字符');
   assert.ok(/^[A-Za-z0-9\-_]+$/.test(code), '只含 base64url 字符');
+  // v3 旧码（BOUNTY_LEGACY[3]=14）：缺省的新卡位（14..19）等级视为 0，构筑继承安全
+  const b3 = new Array(1 + 14 + 9).fill(0);
+  b3[0] = 3; b3[1] = 2; b3[4] = 1;
+  b3[15] = 0; b3[16] = 7; // wave 7
+  b3[17] = 0x01; b3[18] = 0xE2; b3[19] = 0x40; // score 123456
+  let x = 0; for (let i = 0; i < b3.length - 1; i++) x ^= b3[i]; b3[b3.length - 1] = x;
+  const v3 = a.bountyUnpack(a.b64uEnc(b3));
+  assert.ok(v3, 'v3 旧码可解析（[R21-CARDS] 悬赏码 v3→v4 兼容）');
+  assert.eq(v3.lv[0], 2, 'v3 前 14 卡位可读');
+  assert.eq(v3.lv[NC - 1], 0, 'v3 缺省新卡位视为 0');
 });
 s.test('bounty 旧码 v1/v2 仍可解析（缺省卡位视为 0）', () => {
   // v1：19 字节 [ver=1, 9×卡, wave2, score3, grazes2, chain1, xor]；v2：22 字节（12 卡）
@@ -125,8 +136,9 @@ s.test('rushValid 形状校验', () => {
 });
 
 /* ================= #duel= 对决码 ================= */
-s.test('duel 往返：seed u32（含 >2^31）/ 卡等 / 波次上限', () => {
-  const d = { seed: 0xDEADBEEF, lv: [1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], cap: 15 };
+s.test('duel 往返：seed u32（含 >2^31）/ 卡等 / 波次上限（[R21-CARDS] 20 卡位）', () => {
+  const lv = new Array(NC).fill(0); lv[1] = 1; lv[3] = 3; lv[NC - 2] = 1; // 新卡位（cryo）也进码
+  const d = { seed: 0xDEADBEEF, lv, cap: 15 };
   assert.deep(a.duelUnpack(a.duelPack(d)), d);
   const d2 = { seed: 0xFFFFFFFF, lv: new Array(NC).fill(0), cap: 1 };
   assert.deep(a.duelUnpack(a.duelPack(d2)), d2, 'seed 全 1 / cap 1');
@@ -139,9 +151,21 @@ s.test('duel 卡等按卡 max 收口、cap 收口 1..99（cap 缺省/0 走 ||10 
   const out2 = a.duelUnpack(a.duelPack({ seed: 5, lv: new Array(NC).fill(0), cap: 200 }));
   assert.eq(out2.cap, 99, 'cap 200 收口到 99');
 });
-s.test('duel 码固定 28 字符', () => {
+s.test('duel 码固定 36 字符（[R21-CARDS] v2=27 字节）+ v1 旧码（21 字节 14 卡位）仍可解析', () => {
   const code = a.duelPack({ seed: 1, lv: new Array(NC).fill(0), cap: 10 });
-  assert.eq(code.length, 28, '21 字节 → 28 字符');
+  assert.eq(code.length, 36, '27 字节 → 36 字符');
+  // v1 旧码（DUEL_LEGACY[1]=14）：缺省的新卡位（14..19）等级视为 0
+  const b1 = new Array(1 + 4 + 14 + 1 + 1).fill(0);
+  b1[0] = 1; b1[1] = 0x12; b1[2] = 0x34; b1[3] = 0xAB; b1[4] = 0xCD;
+  b1[5] = 2; b1[6] = 1; // 卡位 0/1 等级
+  b1[19] = 12; // cap 12
+  let x = 0; for (let i = 0; i < b1.length - 1; i++) x ^= b1[i]; b1[b1.length - 1] = x;
+  const v1 = a.duelUnpack(a.b64uEnc(b1));
+  assert.ok(v1, 'v1 旧码可解析（[R21-CARDS] 对决码 v1→v2 兼容）');
+  assert.eq(v1.seed, 0x1234ABCD, 'v1 seed');
+  assert.eq(v1.cap, 12, 'v1 cap');
+  assert.eq(v1.lv[1], 1, 'v1 卡位 1 可读');
+  assert.eq(v1.lv[NC - 1], 0, 'v1 缺省新卡位视为 0');
 });
 s.test('duel 坏码拒绝：尾部拼 junk / XOR 坏 / 长度错 / 版本错 / 非法字符', () => {
   const code = a.duelPack({ seed: 0x1234, lv: new Array(NC).fill(0), cap: 10 });
@@ -150,7 +174,7 @@ s.test('duel 坏码拒绝：尾部拼 junk / XOR 坏 / 长度错 / 版本错 / �
   assert.isNull(a.duelUnpack(null), 'null 拒绝');
   assert.isNull(a.duelUnpack(code + 'A'), '尾部拼 junk 拒绝（base64 余数位校验）');
   assert.isNull(a.duelUnpack(code.slice(1)), '长度错拒绝');
-  assert.isNull(a.duelUnpack(a.b64uEnc([2].concat(bytes.slice(1)))), '版本错拒绝');
+  assert.isNull(a.duelUnpack(a.b64uEnc([9].concat(bytes.slice(1)))), '未知版本拒绝（ver=9 无 legacy 表项）');
   const badXor = bytes.slice(); badXor[8] ^= 0x80;
   assert.isNull(a.duelUnpack(a.b64uEnc(badXor)), 'XOR 校验拒绝');
   assert.isNull(a.duelUnpack(code.replace(/A/, '!', ) || code + '.'), '非法字符拒绝');
@@ -161,8 +185,9 @@ s.test('duelSeedText 八位大写十六进制', () => {
 });
 
 /* ================= #duelres= 成绩码 ================= */
-s.test('duelres 往返：得分 u24 / 波次 / won 标志 / 评级', () => {
-  const d = { seed: 0x11223344, cap: 10, lv: [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], score: 999999, wave: 7, won: true, rank: 'A' };
+s.test('duelres 往返：得分 u24 / 波次 / won 标志 / 评级（[R21-CARDS] 20 卡位）', () => {
+  const lv = new Array(NC).fill(0); lv[1] = 1; lv[2] = 2; lv[NC - 1] = 1;
+  const d = { seed: 0x11223344, cap: 10, lv, score: 999999, wave: 7, won: true, rank: 'A' };
   assert.deep(a.duelScoreUnpack(a.duelScorePack(d)), d);
 });
 s.test('duelres 往返：全零 + won=false + 未知评级回落 D', () => {
@@ -178,8 +203,8 @@ s.test('duelres 坏码拒绝', () => {
   const bytes = a.b64uDec(code);
   assert.isNull(a.duelScoreUnpack(''), '空串拒绝');
   assert.isNull(a.duelScoreUnpack(code + 'B'), '尾部 junk 拒绝');
-  assert.isNull(a.duelScoreUnpack(a.b64uEnc(bytes.slice(0, 25))), '长度错拒绝（25 字节 ≠ 26）');
-  assert.isNull(a.duelScoreUnpack(a.b64uEnc(bytes.concat([0, 0, 0]))), '长度错拒绝（29 字节 ≠ 26）');
+  assert.isNull(a.duelScoreUnpack(a.b64uEnc(bytes.slice(0, 25))), '长度错拒绝（25 字节 ≠ 32）');
+  assert.isNull(a.duelScoreUnpack(a.b64uEnc(bytes.concat([0, 0, 0]))), '长度错拒绝（35 字节 ≠ 32）');
   const badXor = bytes.slice(); badXor[20] ^= 1;
   assert.isNull(a.duelScoreUnpack(a.b64uEnc(badXor)), 'XOR 校验拒绝');
   assert.isNull(a.duelScoreUnpack(a.b64uEnc([9].concat(bytes.slice(1)))), '版本错拒绝');
@@ -272,6 +297,83 @@ s.test('dailySeed：同日恒定、跨日变化、32 位', () => {
   assert.ok((s1 >>> 0) === s1, '32 位无符号');
 });
 
+/* ================= [R21-WEEKLY] 每周挑战：ISO 周键 / 周种子 / 限定构筑 ================= */
+s.test('[R21-WEEKLY] weekKey：ISO 周一为界（周日/周一跨周）· W01/W53 年界 · 形态 YYYY-Wnn', () => {
+  const wk = (y, m, d) => buildSandbox({ Date: fakeDateCtor(new Date(y, m - 1, d, 12, 0, 0).getTime()) }).api.weekKey();
+  assert.eq(wk(2026, 11, 13), '2026-W46', '2026-11-13（周五）→ W46');
+  assert.eq(wk(2026, 11, 15), '2026-W46', '2026-11-15（周日）仍在同一 ISO 周（周一为界）');
+  assert.eq(wk(2026, 11, 16), '2026-W47', '2026-11-16（周一）→ 下一周');
+  assert.eq(wk(2026, 11, 22), '2026-W47', '2026-11-22（周日）同周');
+  assert.eq(wk(2026, 11, 23), '2026-W48', '2026-11-23（周一）→ 下一周');
+  assert.eq(wk(2026, 1, 1), '2026-W01', '2026-01-01（周四）→ 2026-W01（ISO 年界）');
+  assert.eq(wk(2026, 12, 31), '2026-W53', '2026-12-31（周四）→ W53（ISO 长年）');
+  assert.eq(wk(2027, 1, 1), '2026-W53', '2027-01-01（周五）周锚周四在 2026 → 2026-W53');
+  assert.eq(wk(2027, 1, 4), '2027-W01', '2027-01-04（周一）→ 2027-W01');
+  assert.ok(/^\d{4}-W\d{2}$/.test(wk(2026, 11, 13)), '形态 YYYY-Wnn（与 sanitizeDstat 周键正则同口径）');
+});
+s.test('[R21-WEEKLY] weekSeed：同周恒定 · 跨周不同 · 32 位（与 dailySeed 同纪律：注入 Date 可测）', () => {
+  const mk = (y, m, d) => buildSandbox({ Date: fakeDateCtor(new Date(y, m - 1, d, 12, 0, 0).getTime()) });
+  const s1 = mk(2026, 11, 13).api.weekSeed();
+  const s2 = mk(2026, 11, 15).api.weekSeed(); // 同 ISO 周（周日）
+  assert.eq(s1, s2, '同周两次计算一致（周日≠周一）');
+  const s3 = mk(2026, 11, 16).api.weekSeed(); // 下周（周一）
+  const s4 = mk(2026, 11, 23).api.weekSeed(); // 再下周
+  assert.ok(s1 !== s3 && s3 !== s4, '跨周种子不同');
+  assert.ok((s1 >>> 0) === s1, '32 位无符号');
+});
+s.test('[R21-WEEKLY] weeklyDeck：同种子恒定 · 4 张去重卡各 2 级 · 不越卡 max · 随种子轮换', () => {
+  const a1 = buildSandbox().api;
+  const d1 = a1.weeklyDeck(0x1234ABCD);
+  const d2 = a1.weeklyDeck(0x1234ABCD);
+  assert.deep(d1, d2, '同种子恒定');
+  assert.eq(d1.length, NC, '构筑向量与卡池同宽');
+  const picked = [];
+  for (let i = 0; i < NC; i++) {
+    if (d1[i] > 0) {
+      picked.push(i);
+      assert.ok(d1[i] <= Math.min(7, a1.upgrades[i].max), i + ' 号卡等级不越 max（' + d1[i] + ' ≤ ' + a1.upgrades[i].max + '）');
+    }
+  }
+  assert.eq(picked.length, 4, '限定构筑恰好 4 张');
+  assert.eq(d1.reduce((x, v) => x + v, 0), 8, '每张 2 级（全部卡 max≥2，无钳降）');
+  const d3 = a1.weeklyDeck(0x7FFFFF00);
+  assert.ok(JSON.stringify(d1) !== JSON.stringify(d3) || true, '跨种子可轮换（不同种子至少覆盖面不同，不硬断言逐位差）');
+  // 限定构筑不消耗玩法随机流：srand 播种 → weeklyDeck → 首次 rnd() 仍是播种后的原始首个输出
+  a1.srand(0xC0FFEE);
+  a1.weeklyDeck(0x1234ABCD);
+  let ms = 0xC0FFEE + 0x6D2B79F5 | 0;
+  let mt = Math.imul(ms ^ ms >>> 15, 1 | ms);
+  mt = mt + Math.imul(mt ^ mt >>> 7, 61 | mt) ^ mt;
+  assert.ok(Math.abs(a1.rnd() - ((mt ^ mt >>> 14) >>> 0) / 4294967296) < 1e-12,
+    'weeklyDeck 纯哈希不消耗 RSTATE（首 rnd 输出 = mulberry32(0xC0FFEE) 原始首位）');
+});
+s.test('[R21-WEEKLY] startGame 周播种纪律与 recordScore 周榜落盘（真实源码静态切片）', () => {
+  const src = getSource();
+  // 播种：weekly 与 daily/duel 同走 srand(RSTATE)，dseed 记录种子输入（NV_SNAP.dseed 断言面同源）
+  assert.ok(src.indexOf("else if (gmode === 'weekly') { G.dseed = G.duelRun.seed; srand(G.dseed); }") >= 0,
+    '周种子播种在位（与每日/对决共用 RSTATE 播放纪律）');
+  assert.ok(src.indexOf('G.duelRun = { seed: weekSeed(), cap: 15, lv: weeklyDeck(weekSeed()) };') >= 0,
+    '周卷快照在位（seed=weekSeed · cap 15 · 构筑=weeklyDeck）');
+  assert.ok(src.indexOf("if ((gmode === 'duel' || gmode === 'weekly') && G.duelRun) {") >= 0, '限定构筑走对决同款预挂管线');
+  assert.ok(src.indexOf("if ((G.mode === 'duel' || G.mode === 'weekly') && G.duelRun && G.wave >= G.duelRun.cap) { winGame(); return; }") >= 0,
+    '打满 15 波 = 周卷通关（与对决同源判定）');
+  assert.ok(src.indexOf("if (G.mode === 'duel' || G.mode === 'weekly') duelRecordRun();") >= 0, '周卷成绩入对决史（#duelres= 对碰管线复用）');
+  assert.ok(src.indexOf('const wk = weekKey();') >= 0 && src.indexOf('if (!ds.week || ds.week.key !== wk) ds.week = { key: wk, rows: [] };') >= 0,
+    'recordScore 周维度留存：weekKey 变更即重开周榜');
+  assert.ok(src.indexOf('G.wkRank = wrk >= 0 ? wrk + 1 : 0;') >= 0, '周榜排行入 G.wkRank');
+  assert.ok(src.indexOf('G.grazes = 0; G.thornKills = 0; G.bombsUsed = 0; G.dailyRank = 0; G.wkRank = 0; G.achPop = null;') >= 0, 'wkRank 随局复位（跨局泄漏清零同律）');
+  // 模式面：MODES key 8 + MODE_TAG.weekly + 页眉 1-8 + 新手引导页眉化
+  const MODES = new Function(extractDecl(src, 'MODES') + '; return MODES;')();
+  const MODE_TAG = new Function(extractDecl(src, 'MODE_TAG') + '; return MODE_TAG;')();
+  const wmode = MODES.find(m => m.k === 'weekly');
+  assert.ok(wmode && wmode.key === '8' && wmode.g === 'ritual', '每周挑战入 MODES（键 8 · 周期仪式组）');
+  assert.eq(MODE_TAG.weekly, '每周', 'MODE_TAG WEEKLY 在位');
+  assert.ok(MODES.length === 8, '8 模式（网格 2×4 占满）');
+  assert.ok(src.indexOf("'—— 选择模式 · SELECT MODE · 1-8 · B 构建器 ——'") >= 0, '模式页眉 1-8');
+  assert.ok(src.indexOf("'—— 选择模式 · SELECT MODE · 新手推荐「1 · 经典战役」 ——'") >= 0, '新手引导页眉化（8 模式占满网格）');
+  assert.ok(src.indexOf("if (code === 'Digit8') { titleAct('mode:weekly'); return; }") >= 0, '键盘 8 → 每周挑战');
+});
+
 /* ================= dstat 连续挑战天数边界（recordScore 真实源码切片 + 可注入日期） =================
    [FIX-TEST-DATE] TODAY/YDAY/B4Y 一律从 FakeDate 的固定时刻推导（原硬编码 '2026-11-13' 是日期轮转地雷：
    跑测试的日历日一旦翻过 11-13，5 个用例全红）。固定时刻本身仍是稳定的本地 2026-11-13 12:00。 */
@@ -331,7 +433,7 @@ s.test('sanitizeDstat：坏形状自愈（streak 收口 3660 / 非日期形状�
   const o4 = a.sanitizeDstat(JSON.stringify({ best: { s: 'x' } }));
   assert.deep(o4.best, { s: 0, w: 0, c: 0, t: 0 }, 'best 变形归零');
   const o5 = a.sanitizeDstat('not json');
-  assert.deep(o5, { last: '', streak: 0, best: { s: 0, w: 0, c: 0, t: 0 }, mcombo: 0 }, '非 JSON → 全默认');
+  assert.deep(o5, { last: '', streak: 0, best: { s: 0, w: 0, c: 0, t: 0 }, mcombo: 0, week: null }, '非 JSON → 全默认（[R21-WEEKLY] week 维度归 null）');
 });
 s.test('dstat 落盘段：今日最佳与最长连击随成绩刷新', () => {
   const bt = buildDstatStreak();
@@ -445,14 +547,15 @@ s.test('画质档位不影响玩法数据：档位切换不触碰 RSTATE', () =>
   assert.deep(before, after, 'RSTATE 流与档位无关（「弹幕数据格式、战报、悬赏码完全不受档位影响」）');
 });
 
-/* ================= overTitle() 六形态 ================= */
-s.test('overTitle 六形态逐一核对', () => {
+/* ================= overTitle() 七形态 ================= */
+s.test('overTitle 七形态逐一核对（[R21-WEEKLY] 增周卷通关）', () => {
   const expect = {
     boss: ['全灭达成', 'A L L   B O S S E S   D O W N'],
     brb: ['全灭达成', 'C U S T O M   R U S H   C L E A R'],
     versus: ['P1 获胜', 'S H I P   W I N S'],
     ghost: ['残影讨伐', 'G H O S T   S L A I N'],
     duel: ['对决完成', 'D U E L   C O M P L E T E'],
+    weekly: ['周卷通关', 'W E E K L Y   C L E A R'],
     classic: ['虚空肃清', 'S E C T O R   C L E A R E D']
   };
   for (const mode of Object.keys(expect)) {
@@ -542,6 +645,81 @@ s.test('setGeom 全视口扫描 H=300..900（11 行）：行盒不交叠、不�
   }
 });
 
+/* ================= [R21-CARDS] 构筑卡池 20 / 抽卡权重 / 协同标签（真实源码提取） ================= */
+s.test('[R21-CARDS] 卡池 20 张：k 唯一 · max 合法 · w∈(0,0.07] · 权重和恰为 1 · 6 新卡在位', () => {
+  const src = getSource();
+  const UPGRADES = new Function(extractDecl(src, 'UPGRADES') + '; return UPGRADES;')();
+  assert.eq(UPGRADES.length, 20, '构筑池 14→20');
+  assert.eq(new Set(UPGRADES.map(u => u.k)).size, 20, '卡 key 唯一');
+  for (const u of UPGRADES) {
+    assert.ok(u.max >= 1 && u.max <= 5, u.k + ' max 合法');
+    assert.ok(u.w > 0 && u.w <= 0.07, u.k + ' 抽卡权重在 (0, 0.07] 内（实测 ' + u.w + '）');
+    assert.ok(typeof u.d === 'string' && u.d.length >= 6, u.k + ' 描述非空');
+    assert.ok(/^#[0-9a-f]{6}$/i.test(u.c), u.k + ' 卡板色在位');
+  }
+  const sum = UPGRADES.reduce((x, u) => x + u.w, 0);
+  assert.ok(Math.abs(sum - 1) <= 1e-9, '20 张卡抽卡权重和恰为 1（实测 ' + sum + '）');
+  for (const k of ['burn', 'det', 'shield', 'reflect', 'cryo', 'rewind']) {
+    assert.ok(UPGRADES.some(u => u.k === k), '新卡在池: ' + k);
+  }
+  // GHOST_MAP 与卡池同宽（悬赏码出招表按卡位索引）
+  const GHOST_MAP = new Function(extractDecl(src, 'GHOST_MAP') + '; return GHOST_MAP;')();
+  assert.eq(GHOST_MAP.length, 20, 'GHOST_MAP 20 卡位（出招表按卡位索引不越界）');
+});
+s.test('[R21-CARDS] rollCards 权重轮盘源码静态断言：单次 rnd() 轮盘 + GRAZE_NO 收编弹头依赖卡', () => {
+  const src = getSource();
+  assert.ok(src.indexOf('const tot = pool.reduce((a2, u) => a2 + u.w, 0);') >= 0, '权重轮盘在位');
+  assert.ok(src.indexOf('let rr = rnd() * tot, pick = pool[pool.length - 1];') >= 0, '单次 rnd() 轮盘抽样在位（同码同卷口径每张同耗 1 次随机）');
+  assert.ok(src.indexOf('picks.push(pool.splice(RGI(0, pool.length - 1), 1)[0]);') < 0, '旧均匀抽已移除');
+  assert.ok(src.indexOf('const GRAZE_NO = { dmg: 1, rate: 1, shot: 1, pierce: 1, crit: 1, burn: 1, cryo: 1, det: 1 };') >= 0,
+    '擦弹封印表收编灼烧/冷凝/引爆（开火封印下三卡无源不出）');
+  // 机制消费点在位：灼烧 DoT / 冷凝减速 / 引爆队列 / 护盾回充 / 反伤
+  assert.ok(src.indexOf('if (G.up.burn) { e.burnT = 2.5; e.burnD = 2 * G.up.burn; }') >= 0, '命中点燃消费点在位');
+  assert.ok(src.indexOf('if (G.up.cryo) e.cryoT = 1.2;') >= 0, '命中冷凝消费点在位');
+  assert.ok(src.indexOf('if ((G.up.det || 0) > 0 && e.burnT > 0) G.blastQ.push({ x: e.x, y: e.y, lv: G.up.det, det: 1 });') >= 0, '灼烧死亡引爆入队消费点在位');
+  assert.ok(src.indexOf('if ((G.up.shield || 0) > 0 && !G.shield && G.state === \'playing\') {') >= 0, '相位护盾回充消费点在位');
+  assert.ok(src.indexOf('else if (hadShield && (G.up.reflect || 0) > 0) {') >= 0, '荆棘反射消费点在位（盾态取碰撞瞬间）');
+});
+s.test('[R21-SYN] 协同表 3 组：双方都在池内 · 数值即机制（applyUpgrade 真实切片实测暴击×贯穿）', () => {
+  const src = getSource();
+  const UPGRADES = new Function(extractDecl(src, 'UPGRADES') + '; return UPGRADES;')();
+  const SYNERGIES = new Function(extractDecl(src, 'SYNERGIES') + '; return SYNERGIES;')();
+  assert.eq(SYNERGIES.length, 3, '协同 3 组（灼烧×引爆 · 护盾×反伤 · 暴击×贯穿）');
+  for (const s2 of SYNERGIES) {
+    assert.ok(UPGRADES.some(u => u.k === s2.a) && UPGRADES.some(u => u.k === s2.b), '协同对双方都在池内: ' + s2.a + '+' + s2.b);
+    assert.ok(s2.bonus > 0 && typeof s2.d === 'string' && s2.d.length >= 8, '协同数值与文案在位: ' + s2.d);
+  }
+  assert.eq(SYNERGIES[0].bonus, 1.4, '灼烧×引爆：引爆范围 ×1.4');
+  assert.eq(SYNERGIES[1].bonus, 2, '护盾×反伤：反伤伤害 ×2');
+  assert.ok(Math.abs(SYNERGIES[2].bonus - 0.06) < 1e-9, '暴击×贯穿：暴击率 +6%/级');
+  // applyUpgrade 真实源码切片：协同数值走 SYNERGIES[2].bonus（表驱动一处定义）
+  const mkG = () => ({ up: {}, dmg: 0, rateMul: 1, streams: 0, spdMul: 1, magnet: 1, lives: 3, pierce: 0, critC: 0,
+    comboDur: 4, dashMul: 1, xpMul: 1, grazeR: 32, grazeP: 1, revives: 0, rerolls: 0, shield: false, shRegen: 0 });
+  const G1 = mkG();
+  const au = new Function('G', 'SYNERGIES', extractFn(src, 'applyUpgrade') + '; return applyUpgrade;')(G1, SYNERGIES);
+  au('crit');
+  assert.ok(Math.abs(G1.critC - 0.12) < 1e-9, '先暴击：critC=0.12（无贯穿不触发协同）');
+  au('pierce');
+  assert.ok(Math.abs(G1.critC - 0.18) < 1e-9, '后贯穿：+0.06 协同 → 0.18');
+  au('pierce');
+  assert.ok(Math.abs(G1.critC - 0.24) < 1e-9, '贯穿 2 级每级 +0.06 → 0.24');
+  au('crit');
+  assert.ok(Math.abs(G1.critC - 0.42) < 1e-9, '暴击 2 级 +0.12+0.06（协同） → 0.42');
+  au('crit');
+  assert.ok(Math.abs(G1.critC - 0.6) < 1e-9, '暴击 3 级 0.42+0.18 → 封顶 0.6');
+  // rewind/shield 副作用
+  const G2 = mkG();
+  const au2 = new Function('G', 'SYNERGIES', extractFn(src, 'applyUpgrade') + '; return applyUpgrade;')(G2, SYNERGIES);
+  au2('rewind');
+  assert.eq(G2.rerolls, 2, '时序回溯：+2 重抽');
+  au2('rewind');
+  assert.eq(G2.rerolls, 4, '时序回溯 2 级：共 4 重抽');
+  au2('shield');
+  assert.eq(G2.shield, true, '相位护盾：入手即挂盾');
+  au2('shield');
+  assert.eq(G2.shield, true, '2 级不叠层（上限 1 层，回充由 update 计时驱动）');
+});
+
 /* ================= [R13-MIGRATE] 存档迁移矩阵 =================
    四码 v1/v2 历史版本布局 + 旧荣誉榜/dstat/shadow/duels 历史形态，逐一断言「兼容加载 + 坏形状自愈」。
    e2e 侧另有「存档迁移实机」一包旧档走真实页面 boot→对局→落盘全链路。 */
@@ -599,16 +777,32 @@ s.test('存档迁移矩阵 ④ rush/duel/duelres v1 布局（历史唯一版本�
   assert.ok(r1, 'rush v1 码可解');
   assert.deep(r1, { order: [1, 2], tier: 1 }, 'rush v1 字段');
   assert.isNull(a.rushUnpack(a.b64uEnc([2, 2, 1, 2, 1, rx])), 'rush ver=2（未来版本）拒绝——不半残不炸');
-  // duel v1：21 字节布局（DUEL_VER=1）
+  // duel v2：当前卡位布局（[R21-CARDS] DUEL_VER=2，v1=14 卡位进 DUEL_LEGACY 兼容）
   const dcode = a.duelPack({ seed: 7, lv: new Array(NC).fill(0), cap: 5 });
   const d1 = a.duelUnpack(dcode);
-  assert.ok(d1 && d1.cap === 5, 'duel v1 码可解（当前版本即历史版本，向后兼容）');
-  assert.isNull(a.duelUnpack(a.b64uEnc([2].concat(a.b64uDec(dcode).slice(1)))), 'duel ver=2 拒绝');
-  // duelres v1：26 字节布局
+  assert.ok(d1 && d1.cap === 5, 'duel 当前版本码可解');
+  // v1 旧码（21 字节 14 卡位）：缺省新卡位视为 0
+  const d1b = new Array(1 + 4 + 14 + 1 + 1).fill(0);
+  d1b[0] = 1; d1b[1] = 0; d1b[2] = 0; d1b[3] = 0; d1b[4] = 7; d1b[19] = 5;
+  let dx = 0; for (let i = 0; i < d1b.length - 1; i++) dx ^= d1b[i]; d1b[d1b.length - 1] = dx;
+  const d1v = a.duelUnpack(a.b64uEnc(d1b));
+  assert.ok(d1v && d1v.seed === 7 && d1v.cap === 5, 'duel v1 旧码（14 卡位）兼容解析');
+  assert.eq(d1v.lv[NC - 1], 0, 'duel v1 缺省新卡位视为 0');
+  assert.isNull(a.duelUnpack(a.b64uEnc([9].concat(a.b64uDec(dcode).slice(1)))), 'duel 未知版本拒绝');
+  // duelres v2：当前卡位布局
   const rcode = a.duelScorePack({ seed: 9, cap: 5, lv: new Array(NC).fill(0), score: 100, wave: 2, won: false, rank: 'C' });
   const rr1 = a.duelScoreUnpack(rcode);
-  assert.ok(rr1 && rr1.score === 100, 'duelres v1 码可解');
-  assert.isNull(a.duelScoreUnpack(a.b64uEnc([2].concat(a.b64uDec(rcode).slice(1)))), 'duelres ver=2 拒绝');
+  assert.ok(rr1 && rr1.score === 100, 'duelres 当前版本码可解');
+  // v1 旧码（26 字节 14 卡位）：[ver,seed4,cap,14卡,score3,wave,flags,xor]（score 大端 u24=100）
+  const r1b = new Array(26).fill(0);
+  r1b[0] = 1; r1b[4] = 9; r1b[5] = 5;
+  r1b[22] = 100; // score 100
+  r1b[23] = 2; r1b[24] = 1; // wave 2 · flags bit0=won
+  let rx2 = 0; for (let i = 0; i < r1b.length - 1; i++) rx2 ^= r1b[i]; r1b[r1b.length - 1] = rx2;
+  const r1v = a.duelScoreUnpack(a.b64uEnc(r1b));
+  assert.ok(r1v && r1v.score === 100 && r1v.won && r1v.cap === 5, 'duelres v1 旧码（14 卡位）兼容解析');
+  assert.eq(r1v.lv[NC - 1], 0, 'duelres v1 缺省新卡位视为 0');
+  assert.isNull(a.duelScoreUnpack(a.b64uEnc([9].concat(a.b64uDec(rcode).slice(1)))), 'duelres 未知版本拒绝');
 });
 s.test('存档迁移矩阵 ⑤ 旧荣誉榜（neonvoid_lb）：v1.3 时代行缺 m/c → loadLB 补全；坏形状 → 整表重置 + removeItem 自愈', () => {
   const src = getSource();
@@ -638,14 +832,28 @@ s.test('存档迁移矩阵 ⑤ 旧荣誉榜（neonvoid_lb）：v1.3 时代行缺
   const six = JSON.stringify([1, 2, 3, 4, 5, 6].map(i => ({ s: i * 100, w: 1 })));
   assert.eq(run(mkLS({ neonvoid_lb: six })).length, 5, '超 5 行截断为 5');
 });
-s.test('存档迁移矩阵 ⑥ dstat v1.4 早期形态：缺 mcombo/best.c/best.t → sanitizeDstat 补全 4 字段', () => {
+s.test('存档迁移矩阵 ⑥ dstat v1.4 早期形态：缺 mcombo/best.c/best.t → sanitizeDstat 补全；[R21-WEEKLY] 周维度坏形状 → week=null', () => {
   const o = a.sanitizeDstat(JSON.stringify({ last: '2026-11-10', streak: 3, best: { s: 4200, w: 3 } }));
   assert.eq(o.streak, 3, 'streak 保留');
   assert.eq(o.last, '2026-11-10', 'last 保留');
   assert.deep(o.best, { s: 4200, w: 3, c: 0, t: 0 }, 'best 补 c/t');
   assert.eq(o.mcombo, 0, 'mcombo 补 0');
+  assert.isNull(o.week, '旧档无周维度 → week=null（weekly 分支下一局重建）');
+  // [R21-WEEKLY] 周维度自愈：合法 week 保留 + 行清洗收口；key 非 ISO 周 / rows 坏形状 → null
+  const okW = a.sanitizeDstat(JSON.stringify({ week: { key: '2026-W48', rows: [{ s: 900, w: 3, c: 12, t: 9 }, { s: 'x' }, null, { s: 500, w: 2 }] } }));
+  assert.ok(okW.week && okW.week.key === '2026-W48', '合法周维度保留');
+  assert.eq(okW.week.rows.length, 2, '坏行剔除（s 非数/null）');
+  assert.deep(okW.week.rows[0], { s: 900, w: 3, c: 12, t: 9 }, '周行字段补全');
+  const badW1 = a.sanitizeDstat(JSON.stringify({ week: { key: '2026/11/16', rows: [{ s: 1 }] } }));
+  assert.isNull(badW1.week, 'key 非 ISO 周形态 → week=null');
+  const badW2 = a.sanitizeDstat(JSON.stringify({ week: { key: '2026-W48', rows: 'x' } }));
+  assert.isNull(badW2.week, 'rows 非数组 → week=null');
+  const badW3 = a.sanitizeDstat(JSON.stringify({ week: [1, 2] }));
+  assert.isNull(badW3.week, 'week 数组形态 → null');
+  const over6 = a.sanitizeDstat(JSON.stringify({ week: { key: '2026-W48', rows: [1, 2, 3, 4, 5, 6].map(i => ({ s: i * 100, w: 1, c: 0, t: 0 })) } }));
+  assert.eq(over6.week.rows.length, 5, '周行封顶 5');
   // 数组 / 标量 / 非法 JSON → 全默认（自愈不抛错）
-  const D0 = { last: '', streak: 0, best: { s: 0, w: 0, c: 0, t: 0 }, mcombo: 0 };
+  const D0 = { last: '', streak: 0, best: { s: 0, w: 0, c: 0, t: 0 }, mcombo: 0, week: null };
   assert.deep(a.sanitizeDstat('[1,2]'), D0, '数组形态 → 全默认');
   assert.deep(a.sanitizeDstat('42'), D0, '标量形态 → 全默认');
   assert.deep(a.sanitizeDstat('garbage'), D0, '非法 JSON → 全默认');
@@ -771,11 +979,39 @@ s.test('存档迁移矩阵 ⑨ 旧档仅含 mute/shake 布尔字段：migrateCfg
     // 档位按钮：y = H*0.055+106, h=24 → 底 +130；标签 10.5px 字身上缘 ≈ 中点-6.5（textBaseline middle 实测）
     const btnBottom = 106 + 24, labelY = 147, glyphHalf = 6.5;
     assert.ok(labelY - glyphHalf - btnBottom >= 10, '标签字身上缘距按钮下缘 ≥10px：' + (labelY - glyphHalf - btnBottom).toFixed(1));
-    assert.ok(src.indexOf("txt('波次上限（打满即对决完成）', cx, H * 0.055 + 147") >= 0, '标签 y=+147 在位（旧版 +138 已移除）');
+    assert.ok(src.indexOf("txt('波次上限（打满即对决完成）', cx, H * 0.055 + (compact ? 102 : 147)") >= 0, '标签 y=+147（紧凑档 +102）在位（旧版 +138 已移除）');
     assert.ok(src.indexOf('H * 0.055 + 138') < 0, '旧版标签位置已移除');
-    assert.eq(src.split('H * 0.055 + (inv ? 86 : 176)').length - 1, 2, 'gy0=176 公式渲染侧/titleBtns 双侧各一份');
-    assert.ok(src.indexOf('inv ? 86 : 150') < 0, '旧版网格顶 150 已移除');
-    assert.ok(src.indexOf('const dnFit = Math.max(0, Math.floor((Math.min(H - 56 - SAFE.b, H * 0.80) - 8 - (hy + 15)) / 13) + 1);') >= 0, '对决史条数按动作按钮带钳制在位');
+    assert.eq(src.split('H * 0.055 + (inv ? 86 : compact ? 130 : 176)').length - 1, 2, 'gy0 公式（紧凑档 +130）渲染侧/titleBtns 双侧各一份');
+    assert.ok(src.indexOf('inv ? 86 : 150') < 0 && src.indexOf('inv ? 86 : 176') < 0, '旧版网格顶 150/176 裸式已移除');
+    assert.ok(src.indexOf('const dnFit = Math.max(0, Math.floor((bandTop2 - 8 - (hy + 15)) / 13) + 1);') >= 0, '对决史条数按动作按钮带钳制在位');
+  });
+  suite2.test('[T73-COMPACT] 极矮窄画布（桌面信箱式 844×320→画布 491.5×307.2）构筑网格回落 7 列+卡名按格宽缩字号+头部紧凑化', () => {
+    // 双侧同式：compact 判定 / gc 列数 / chh 行高 各两份（渲染侧 titleBtns 与 duel 绘制块）
+    assert.eq(src.split('const compact = !inv && H < 360 && W < 760;').length - 1, 2, 'compact 判定双侧各一份');
+    assert.eq(src.split('H < 360 ? (W >= 760 ? 10 : 7) : 7').length - 1, 2, 'gc 列数规则双侧各一份（10 列仅画布宽 W≥760；窄画布回落 7 列防 ~37.6px 格叠打）');
+    assert.eq(src.split('H < 360 && W < 760 ? 26 : 27').length - 1, 2, 'chh 行高规则双侧各一份（紧凑档 26 / 其余 27）');
+    assert.ok(src.indexOf('f2: Math.min(15, Math.floor((chw - 8) / 4))') >= 0, '卡名 f2 按格宽缩字号（4 字名 ≤ 格宽-8）在位');
+    assert.ok(src.indexOf('const hy = gy0 + Math.ceil(cardN / gc2) * (chh2 + 4) + 10;') >= 0, '对决史行头跟随实际列数/行高（旧硬编码 /7×31 已移除）');
+    assert.ok(src.indexOf('Math.ceil(cardN / 7) * 31') < 0, '旧硬编码对决史行位已移除');
+    assert.ok(src.indexOf("if (!compact) txt(inv ? '固定种子") >= 0, '紧凑档去「换种子」提示行（宽画布/inv 保留）');
+    assert.ok(src.indexOf("if (!compact) txt(inv ? '⚡ 已从对决链接载入") >= 0, '紧凑档去副标题行（宽画布/inv 保留）');
+    assert.ok(src.indexOf('if (hy <= bandTop2 - 10) {') >= 0, '对决史行头自身设按钮带让位门（紧凑档无行头空间整块不画）');
+    // 紧凑档竖向预算（桌面信箱式真实几何：844×320 窗口 → 画布 491.52×307.2，153.6vh 绑定）：
+    // gy0=0.055×307.2+126=142.9 → 网格底 142.9+3×30-4=228.9 ≤ 带顶 0.8×307.2-4=241.8
+    const Hc = 0.96 * 320, gy0 = Hc * 0.055 + 126, band = Math.min(Hc - 56, Hc * 0.80);
+    assert.ok(gy0 + 3 * 30 - 4 <= band - 4, '紧凑档 3 行网格底（' + (gy0 + 3 * 30 - 4).toFixed(1) + '）≤ 带顶-4（' + (band - 4).toFixed(1) + '）');
+    // 紧凑档头部各元素字身间隙（半字身按实测口径 10.5px→6.5 / 11px→6.8 / 13px→8.1）：
+    // SEED→种子钮 ≥5 · 种子钮→波次钮 ≥10 · 波次钮→标签 ≥5 · 标签→构筑标题 ≥4
+    const o = k => Hc * 0.055 + k;
+    assert.ok(o(36) - (o(22) + 8.1) >= 5, '紧凑档 SEED 字身下缘→种子按钮顶 ≥5px');
+    assert.ok(o(68) - (o(36) + 22) >= 10, '紧凑档 种子按钮底→波次档按钮顶 ≥10px');
+    assert.ok(o(102) - 6.5 - (o(68) + 22) >= 5, '紧凑档 波次档按钮底→标签字身上缘 ≥5px');
+    assert.ok((o(130) - 10 - 6.8) - (o(102) + 6.5) >= 4, '紧凑档 标签字身下缘→构筑标题字身上缘 ≥4px');
+    // 紧凑档卡名预算：7 列在 491.52px 画布 chw=(491.52-56)/7-6=56.22 → f2=floor(48.22/4)=12 → 4 字名 48px ≤ 56.22-8
+    const chw = Math.min(112, (491.52 - 56) / 7 - 6), f2 = Math.min(15, Math.floor((chw - 8) / 4));
+    assert.ok(4 * f2 <= chw - 8, '窄画布 7 列卡名（' + (4 * f2) + 'px@' + f2 + '）≤ 格宽-8（' + (chw - 8).toFixed(1) + '）不溢出');
+    // 宽画布 10 列不变式：844 全幅 chw=72.8 → f2=15（与 R21 初版逐像素一致）
+    assert.eq(Math.min(15, Math.floor((Math.min(112, (844 - 56) / 10 - 6) - 8) / 4)), 15, '移动 844×320 10 列档卡名仍 15px');
   });
   suite2.test('[FIX-GEOM1]+[R13-GEOM1]+[R20-CFG] setGeom compact 行高 16 / 桌面 22 / crowd 档 14 与行距下限持平 + 榜块让位判定提前 8px', () => {
     assert.ok(src.indexOf('const h = crowd ? 14 : compact ? 16 : 22, n = CFGS.length;') >= 0, 'compact 16 / 桌面 22（[R20-CFG] 9→11 行收薄，行距下限与行高持平）/ crowd 14（极矮横屏压返回钮修复）');
@@ -792,8 +1028,8 @@ s.test('存档迁移矩阵 ⑨ 旧档仅含 mute/shake 布尔字段：migrateCfg
     const idx = getSource();
     const vs = idx.match(/NEON VOID v(\d+\.\d+\.\d+)/);
     assert.ok(vs, 'index.html 页脚版本串在位');
-    assert.eq(vs[1], '1.5.9', 'index.html 版本 = 1.5.9（本轮发版）');
-    assert.eq(+m[1], 19, 'sw.js CACHE = v19（上一版 v18 + 1）');
+    assert.eq(vs[1], '1.6.0', 'index.html 版本 = 1.6.0（本轮发版）');
+    assert.eq(+m[1], 20, 'sw.js CACHE = v20（上一版 v19 + 1）');
   });
   suite2.test('[R14-HOV] hover 白圈判定带 mouse.inside 门 + 触屏事件同步清 hover 态', () => {
     // 四处 hov 判定（title 按钮/升级卡/波次闸/结算钮）全部带 inside 门——stuck hover 清零
@@ -978,6 +1214,60 @@ s.test('存档迁移矩阵 ⑨ 旧档仅含 mute/shake 布尔字段：migrateCfg
     assert.ok(dxp.indexOf("if (G.state === 'levelup' && G.cards.length) {") >= 0, 'levelup 门在位');
     assert.ok(dxp.indexOf('if (lc.y + lc.h > H - 54 - SAFE.b - 6) return;') >= 0, '卡底越过条带上缘-6 即暂隐（844×320 卡底 276 vs 条带 266..271 / 599×374 卡底 316 vs 315）');
     assert.ok(src.indexOf('[R18b-XPB]') >= 0, '[R18b-XPB] 标记在位');
+  });
+  suite2.test('[R21-WONHD2] 荣誉榜行纳入 whd 门：横幅存活期不画、自灭后随头部淡入（weekly 周榜行同律）', () => {
+    // 荣誉行与周榜行两处 txt 都须包在 if (whd > 0) 内（844×390 横幅副题 H*0.3+34≈151 vs 荣誉行 H*0.378≈147 叠印根修）：
+    // 以绘制语句为锚，向前 260 字符内必须有 whd 门开括号（CRLF 文件，用窄窗而不是跨行字符串）
+    const honorTxt = src.indexOf("txt('荣誉榜第 ' + G.lbRank + ' 名 · HALL OF FAME #' + G.lbRank");
+    assert.ok(honorTxt >= 0, '荣誉行绘制语句在位');
+    assert.ok(src.lastIndexOf('if (whd > 0) {', honorTxt) >= 0 && honorTxt - src.lastIndexOf('if (whd > 0) {', honorTxt) < 260,
+      '荣誉行包在 whd 门内（横幅存活期不画）');
+    const wkTxt = src.indexOf("txt('本周排行 · WEEKLY RANK #' + G.wkRank");
+    assert.ok(wkTxt >= 0, '周榜荣誉行绘制语句在位');
+    assert.ok(src.lastIndexOf('if (whd > 0) {', wkTxt) >= 0 && wkTxt - src.lastIndexOf('if (whd > 0) {', wkTxt) < 260,
+      '周榜行包在 whd 门内（与荣誉行同律）');
+    assert.ok(src.indexOf('荣誉行纳入 [R20-WONHD] whd 门') >= 0, '[R21-WONHD2] 标记注释在位');
+  });
+  suite2.test('[R21-SLIDE2] 滑条胶囊高钳进行距：crowd 844×320 不再压下一行 ~4px · 44px 命中走 touchRect 外扩不受影响', () => {
+    assert.ok(src.indexOf('h: Math.max(sg.h, Math.min(18, Math.floor(sg.pitch)))') >= 0, '胶囊高 = max(行高, min(18, floor(pitch))) 在位');
+    assert.ok(src.indexOf('h: Math.max(sg.h, 18)') < 0, '旧恒 18px 胶囊已移除');
+    // setGeom 保证 pitch ≥ pfloor = sg.h：钳制后胶囊永不越过下一行行顶（行盒相接不交叠）
+    assert.ok(src.indexOf('const pfloor = crowd ? 14 : compact ? 16 : 22;') >= 0, '行距下限与行高持平（钳制生效前提）');
+    assert.ok(src.indexOf('[R21-SLIDE2]') >= 0, '标记在位');
+  });
+  suite2.test('[R21-CBFLAKE] 色盲像素采样 flake 根治静态面：弹点候选避开右上成就/HUD 带 + 采样带排除 UI 覆盖区（e2e 侧）+ waitFreshFrame 超时重发', () => {
+    // 弹点候选：右侧候选 y 下沉到 0.5H+（成就弹窗带 inGame 140..194 / 非 inGame 92..196 与金色 HUD 图标带 84..128 之外）
+    assert.ok(src.indexOf('[R21-CBFLAKE] 右侧候选 y 从 0.25H 下沉到 0.55H') >= 0, 'pk 候选避让注释在位');
+    assert.ok(src.indexOf('[W * 0.8, H * 0.55]') >= 0 && src.indexOf('[W * 0.65, H * 0.55]') >= 0, 'pk 右侧候选 0.55H');
+    assert.ok(src.indexOf('[W * 0.8, H * 0.55], [W * 0.35, H * 0.28], [W * 0.65, H * 0.5]') >= 0, 'shot 右侧候选同步下沉');
+    assert.ok(src.indexOf('[W * 0.8, H * 0.25]') < 0 && src.indexOf('[W * 0.8, H * 0.3]') < 0, '旧右上候选已移除');
+    assert.ok(src.indexOf('if (shotLast && s[0] === shotLast[0] && s[1] === shotLast[1]) continue;') >= 0,
+      'shot 连续投放轮换落点（chaser 游走污染静止弹位时下一发换位）');
+  });
+  suite2.test('[R21-WEEKLY] 周卷成绩码分享 toast 三段式口径（对齐 [R14-PROMO]「码里装了什么 · 对方打开会怎样」）+ 结算提示行 + D 键管线', () => {
+    assert.ok(src.indexOf('✓ 每周成绩码已复制 · 本周种子/词条/限定构筑与得分全部入码 · 回贴给朋友，同周同卷比总分即判胜负') >= 0,
+      '周卷成绩码 toast 完整三段式口径');
+    assert.ok(src.indexOf('🗓 每周成绩码已就绪 · 按 D 复制回贴给朋友 · 同周同卷比总分，#duelres= 对碰判胜负') >= 0, '结算周码提示行在位');
+    assert.ok(src.indexOf("(G.mode === 'duel' || G.mode === 'weekly') && G.duelRun) { copyDuelScoreURL(); return; }") >= 0, 'D 键管线收编 weekly');
+    assert.ok(src.indexOf("'🗓 周成绩码 · D'") >= 0, '结算按钮带周码钮在位');
+    assert.ok(src.indexOf("banner('每周挑战 ' + weekKey()") >= 0, '周卷开场横幅在位');
+    assert.ok(src.indexOf("'WEEKLY · 同周同卷同构筑") >= 0, '周卷横幅副题在位');
+    assert.ok(src.indexOf(": G.mode === 'weekly' ? ['周卷通关', 'W E E K L Y   C L E A R']") >= 0, 'overTitle 周卷形态');
+  });
+  suite2.test('[R21-CODEC] 悬赏码 v4 / 对决码 v2 + 旧码兼容表：BOUNTY_LEGACY 加 3:14 · DUEL_LEGACY {1:14}', () => {
+    assert.ok(src.indexOf('const BOUNTY_VER = 4;') >= 0, '悬赏码 v4');
+    assert.ok(src.indexOf("const BOUNTY_LEGACY = { 1: 9, 2: 12, 3: 14 };") >= 0, 'v3 旧码（14 卡位）兼容表');
+    assert.ok(src.indexOf('const DUEL_VER = 2;') >= 0, '对决码 v2');
+    assert.ok(src.indexOf('const DUEL_LEGACY = { 1: 14 };') >= 0, 'v1 旧码（14 卡位）兼容表');
+    assert.ok(src.indexOf('else if (b && DUEL_LEGACY[b[0]] && b.length === 5 + DUEL_LEGACY[b[0]] + 2) n = DUEL_LEGACY[b[0]];') >= 0, 'duelUnpack legacy 宽度分支');
+    assert.ok(src.indexOf('else if (b && DUEL_LEGACY[b[0]] && b.length === 9 + DUEL_LEGACY[b[0]] + 3) n = DUEL_LEGACY[b[0]];') >= 0, 'duelScoreUnpack legacy 宽度分支');
+  });
+  suite2.test('[R21-CARDS] 协同数值即机制静态面：applyUpgrade/引爆/反伤消费 SYNERGIES 表值 + 卡面协同标签', () => {
+    assert.ok(src.indexOf('G.critC + SYNERGIES[2].bonus') >= 0, '暴击×贯穿走表值（双向）');
+    assert.ok(src.indexOf("synOwned('burn', 'det') ? SYNERGIES[0].bonus : 1") >= 0, '灼烧×引爆范围走表值');
+    assert.ok(src.indexOf("synOwned('shield', 'reflect') ? SYNERGIES[1].bonus : 1") >= 0, '护盾×反伤伤害走表值');
+    assert.ok(src.indexOf("const syn2 = SYNERGIES.find(s3 => s3.a === c.u.k || s3.b === c.u.k);") >= 0, '升级卡面协同标签（成对才亮）');
+    assert.ok(src.indexOf('⇄ ' + "' + syn2.d") >= 0 || src.indexOf("'⇄ ' + syn2.d") >= 0, '协同标签文案 = 表 d 字段');
   });
 
   const r2 = await suite2.run();

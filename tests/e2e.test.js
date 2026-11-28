@@ -14,6 +14,9 @@
    [R20] 记忆科学二期（设置页 11 行：BGM/SE 双滑条点轨即设/震动三档/击杀镜头开关/摇杆死区灵敏度 ·
    [R20-WONHD] 胜局结算头延迟入场（boss 单场+brb 连胜两路径像素 A/B）· [R20-KC] 击杀镜头开关 A/B ·
    [R20-JOY] 摇杆三档触屏实机 · [R20-CFG] 迁移实机补 mute/shake 旧布尔档映射）。
+   [R21] 考试模式与词库扩充（8 模式 boot · [R21-WEEKLY] 每周挑战同周确定性/跨周种子/周榜与周成绩码 ·
+   [R21-WONHD2] 荣誉行纳入 whd 门双路径双窗 · [R21-SLIDE2] 滑条胶囊三档视口剖面 ·
+   [R21-CBFLAKE] 色盲采样带排除 UI 覆盖区 + waitFreshFrame 超时重发）。
    截图输出：环境变量 NV_E2E_SHOTS 指定的目录（缺省 = 系统临时目录下的 neon-void-e2e-shots）。
    运行：node tests/e2e.test.js */
 'use strict';
@@ -83,13 +86,16 @@ async function boot(browser, base, opts) {
   // hasTouch → Chromium 设备模拟把 pointer 标为 coarse → 命中游戏的移动端横屏媒体查询，
   // 画布铺满 844×390（桌面 pointer:fine 会退回 16:10 信箱式 599×374，不是真机形态）
   // [R18b] opts.vp：极矮视口（844×320）等用例注入，缺省 844×390 不变
-  const ctx = await browser.newContext({ viewport: opts.vp || VIEW, deviceScaleFactor: 1, hasTouch: true });
+  // [T73-COMPACT] opts.noTouch：不模拟触屏（桌面信箱式布局画布按 min(96vw,153.6vh) 收缩，
+  // 844×320 窗口 → 画布 491.5×307.2）——桌面窄画布双布局用例用
+  const ctx = await browser.newContext({ viewport: opts.vp || VIEW, deviceScaleFactor: 1, hasTouch: !opts.noTouch });
   try { await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base }); } catch (e) {}
   if (opts.ls) {
     for (const [k, v] of Object.entries(opts.ls)) {
       await ctx.addInitScript(([k2, v2]) => { try { localStorage.setItem(k2, v2); } catch (e) {} }, [k, v]);
     }
   }
+  if (opts.init) for (const [fn, arg] of opts.init) await ctx.addInitScript(fn, arg); // [R21-WEEKLY] Date 偏移注入等（跨周种子用例）
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String((e && e.message) || e)));
@@ -203,9 +209,16 @@ function assertRowsSeparated(runs, tag) {
    max≥60，排除暗背景/白色弹核/灰字）主色归类：blue(B>R+40 且 B>G+20)/green(G 主导)/cbOrange
    (橙且 G≥130：色盲板 #ffa02e G=160)/orange(橙但 G<130：原生狙击弹 #ff6a3c G≈106)/pink(R>B>G：
    原生 #ff5577)。弹幕采样走「同一帧快照+取色」（单次 evaluate，弹在两次调用间会飞走）。 */
+/* [A11Y-CB] 画布取色（整段在页面内执行）：以 (x,y) 为中心读 16×16，按饱和像素（max-min≥45 且
+   max≥60，排除暗背景/白色弹核/灰字）主色归类：blue(B>R+40 且 B>G+20)/green(G 主导)/cbOrange
+   (橙且 G≥130：色盲板 #ffa02e G=160)/orange(橙但 G<130：原生狙击弹 #ff6a3c G≈106)/pink(R>B>G：
+   原生 #ff5577)。弹幕采样走「同一帧快照+取色」（单次 evaluate，弹在两次调用间会飞走）。 */
+/* [R21-CBFLAKE] 采样器收口：① waitFreshFrame 满载超时（1.5s 不满 3 跳）→ 重发等待，不放行旧帧；
+   ② 「数据层在场但取色全零」= 满载机器 canvas 光栅滞后于绘制（实机取证：静态弹已入 NV_SNAP 而
+   getImageData 读到生成前帧，~1s 后追上）→ 全零读一律重发采样（≤4 次），绝不放行全零旧帧——
+   上一轮遗留的「waitFreshFrame 超时兜底放行旧帧」根修在调用侧收口，覆盖 rAF 正常但光栅滞后的场景。 */
 async function probeEB(page) {
-  await waitFreshFrame(page);
-  return page.evaluate(() => {
+  const sample = () => page.evaluate(() => {
     const famOf = (c2, x, y, w, h) => {
       const img = c2.getImageData(x, y, w, h).data;
       const f = { blue: 0, green: 0, cbOrange: 0, orange: 0, pink: 0 };
@@ -225,28 +238,50 @@ async function probeEB(page) {
     const cv = document.getElementById('nv-canvas');
     const c2 = cv.getContext('2d');
     const s = window.NV_SNAP();
+    // [R21-CBFLAKE] 采样带排除 UI 覆盖区：右上成就弹窗带（x ≥ W-240 且 y 78..208，含金色 HUD 图标带
+    // 与弹窗滑入走廊）+ 横幅带（H*0.3±26 × 居中 ±190）——带内弹一律跳过（候选弹点已在 NV_CHEAT 侧避让，
+    // 残余飞入带内的真实弹不参与取色，成就金字/HUD 图标/横幅字身不再污染色族统计）
+    const uiHit = (x, y) => {
+      if (x > cv.width - 240 && y > 78 && y < 208) return true;
+      if (Math.abs(y - cv.height * 0.3) < 26 && Math.abs(x - cv.width / 2) < 190) return true;
+      return false;
+    };
     // 只取离飞船 >36px（飞船青蓝辉光会污染取色）、离 BOSS >70px（弹自 BOSS 中心出膛，BOSS 本体色主导）的弹
     const far = (x, y) => {
       if (s.pp && (x - s.pp[0]) * (x - s.pp[0]) + (y - s.pp[1]) * (y - s.pp[1]) < 36 * 36) return false;
       if (s.boss && s.boss.length > 5 && (x - s.boss[4]) * (x - s.boss[4]) + (y - s.boss[5]) * (y - s.boss[5]) < 70 * 70) return false;
+      if (uiHit(x, y)) return false;
       return true;
     };
-    return s.ebS.filter(b => far(b[2], b[3])).slice(-4).map(b => {
+    // [R21-CBFLAKE] 采样宽面：slice(-10) 而非旧 slice(-4)——杂兵 chaser 是蓝体且持续游走，会穿过
+    // NV_CHEAT.shot 的静止弹位（候选离实体最远是选点时的静态判断，chaser 随后仍会移入），16×16
+    // 窗被蓝身污染 → 该窗 best='blue'。污染按窗计（每弹独立 16×16），返回面越宽调用侧排序
+    // （max 橙/蓝/粉）越容易命中干净窗；旧 -4 面在「同一静止弹位叠弹 + chaser 驻留」时全窗同污染。
+    return s.ebS.filter(b => far(b[2], b[3])).slice(-10).map(b => {
       const x = Math.max(0, Math.min(cv.width - 16, b[2] - 8));
       const y = Math.max(0, Math.min(cv.height - 16, b[3] - 8));
       const p = famOf(c2, x, y, 16, 16);
       return { bd: b[0], sh: b[5], c: b[6], x: b[2], y: b[3], fam: p.fam, best: p.best };
     });
   });
+  let out = [];
+  for (let t = 0; t < 4; t++) {
+    for (let i = 0; i < 2; i++) { if (await waitFreshFrame(page)) break; await page.waitForTimeout(300); }
+    out = await sample();
+    if (out.some(b => b.fam.blue + b.fam.green + b.fam.cbOrange + b.fam.orange + b.fam.pink > 0)) return out;
+    await page.waitForTimeout(200); // 全零读 = 光栅滞后 → 重发采样
+  }
+  return out;
 }
 async function probePick(page, i) {
-  await waitFreshFrame(page);
-  return page.evaluate(idx => {
+  const sample = () => page.evaluate(idx => {
     const cv = document.getElementById('nv-canvas');
     const c2 = cv.getContext('2d');
     const s = window.NV_SNAP();
     const p = s.picks[idx];
     if (!p) return null;
+    // [R21-CBFLAKE] 拾取物落点在 UI 覆盖带内 → 返回 null 让外层重发（NV_CHEAT.pk 候选已避让，双保险）
+    if (p[1] > cv.width - 240 && p[2] > 78 && p[2] < 208) return null;
     const x = Math.max(0, Math.min(cv.width - 16, p[1] - 8));
     const y = Math.max(0, Math.min(cv.height - 16, p[2] - 8));
     const img = c2.getImageData(x, y, 16, 16).data;
@@ -264,11 +299,22 @@ async function probePick(page, i) {
     const best = Object.entries(f).sort((a, b) => b[1] - a[1])[0];
     return { k: p[0], x: p[1], y: p[2], fam: f, best: best[1] > 3 ? best[0] : 'none' };
   }, i);
+  let out = null;
+  for (let t = 0; t < 4; t++) {
+    for (let w = 0; w < 2; w++) { if (await waitFreshFrame(page)) break; await page.waitForTimeout(300); }
+    out = await sample();
+    if (out && (out.fam.blue + out.fam.green + out.fam.cbOrange + out.fam.orange + out.fam.pink > 0)) return out;
+    if (!out) return out; // 无拾取物/UI 带：外层重发决策
+    await page.waitForTimeout(200); // 全零读 = 光栅滞后 → 重发采样
+  }
+  return out;
 }
-/* 等待 ≥2 跳 rAF：canvas 是 rAF 驱动的活体，无头环境 waitForTimeout 跨度内可能一帧都没渲染
-   （实机取证：静态弹已入快照但 getImageData 读到的是生成前帧）。rAF 到来 ⇒ 主循环至少画了一帧。 */
+/* 等待 ≥3 跳 rAF：canvas 是 rAF 驱动的活体，无头环境 waitForTimeout 跨度内可能一帧都没渲染
+   （实机取证：静态弹已入快照但 getImageData 读到的是生成前帧）。rAF 到来 ⇒ 主循环至少画了一帧。
+   [R21-CBFLAKE] 返回布尔：满载机器 1.5s 可能凑不满 3 跳——超时**不再兜底放行旧帧**，返回 false
+   让 probeEB/probePick 重发等待+采样（旧帧取色全零/污染是色盲像素用例满载 flake 的第二根因）。 */
 async function waitFreshFrame(page) {
-  await page.evaluate(() => new Promise(resolve => {
+  return page.evaluate(() => new Promise(resolve => {
     let n = 0;
     const tick = () => { if (++n >= 3) resolve(true); else requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
@@ -308,9 +354,9 @@ async function backToTitle(b, ms) {
   const { srv, base } = await serveStatic();
   const s = createSuite('e2e');
 
-  /* ================= 10 形态逐一 boot ================= */
-  const MODES7 = [['1', 'classic'], ['2', 'endless'], ['3', 'boss'], ['4', 'chaos'], ['5', 'daily'], ['6', 'versus'], ['7', 'graze']];
-  for (const [digit, mode] of MODES7) {
+  /* ================= 11 形态逐一 boot ================= */
+  const MODES8 = [['1', 'classic'], ['2', 'endless'], ['3', 'boss'], ['4', 'chaos'], ['5', 'daily'], ['6', 'versus'], ['7', 'graze'], ['8', 'weekly']];
+  for (const [digit, mode] of MODES8) {
     s.test('boot：模式「' + mode + '」（键盘 ' + digit + ' → 单人出击）', async () => {
       const b = await boot(browser, base);
       await startModeByKey(b.page, digit);
@@ -467,6 +513,91 @@ async function backToTitle(b, ms) {
     assert.ok(r1.comp.length > 0, '构成非空');
   });
 
+  /* ================= [R21-WEEKLY] 每周挑战：同周确定性 / 跨周种子 / 周榜与周成绩码 ================= */
+  s.test('[R21-WEEKLY] 每周挑战：同周确定性（dseed/词条/限定构筑/构成一致）+ 跨周种子不同（Date 偏移注入）+ 周榜落盘与周成绩码', async () => {
+    const run = async opts => {
+      const b = await boot(browser, base, opts);
+      await startModeByKey(b.page, '8'); // 每周挑战
+      await b.page.waitForTimeout(400);  // 首个出兵延迟 ~1.15s 未到 → 队列未消耗
+      const sn = await b.snap();
+      await b.ctx.close();
+      return { mode: sn.mode, dseed: sn.dseed, muts: sn.muts.slice(), comp: composition(sn), wave: sn.wave,
+        deck: sn.duelRun ? sn.duelRun.lv.slice() : null, cap: sn.duelRun ? sn.duelRun.cap : null, week: sn.week };
+    };
+    // ① 同周确定性：两次独立 boot（真实当日）→ 种子/词条/构筑/波次构成逐位一致
+    const r1 = await run();
+    const r2 = await run();
+    assert.eq(r1.mode, 'weekly', '模式 weekly（键盘 8 → 单人出击）');
+    assert.eq(r1.wave, 1, '两次都停在第 1 波');
+    assert.ok(r1.dseed != null, '记录周种子输入');
+    assert.eq(r1.dseed, codec.weekSeed() >>> 0, '种子 = ISO 周种子（weekSeed 同源）');
+    assert.ok(/^\d{4}-W\d{2}$/.test(r1.week), '周键形态 YYYY-Wnn（' + r1.week + '）');
+    assert.eq(r1.week, codec.weekKey(), '周键与沙箱 weekKey 同源');
+    assert.eq(r1.dseed, r2.dseed, '同周种子一致');
+    assert.deep(r1.muts, r2.muts, '同周全员同词条');
+    assert.deep(r1.comp, r2.comp, '同周波次 1 构成一致');
+    assert.deep(r1.deck, r2.deck, '同周限定构筑一致');
+    assert.eq(r1.cap, 15, '周卷波次上限 15（打满即周卷通关）');
+    // ② 限定构筑 = weeklyDeck 周种子衍生：恰 4 张、每张 2 级、不越 max、与沙箱同源
+    assert.deep(r1.deck, codec.weeklyDeck(r1.dseed), '构筑 = weeklyDeck(周种子)（实机预挂与沙箱同源）');
+    const picked = r1.deck.map((v, i) => [i, v]).filter(x => x[1] > 0);
+    assert.eq(picked.length, 4, '限定构筑恰好 4 张');
+    assert.eq(r1.deck.reduce((x, v) => x + v, 0), 8, '每张 2 级');
+    // ③ 跨周种子不同：Date 偏移注入到下一周周三（周一为界的下一 ISO 周，周三恒在周中不跨界）
+    const now = new Date();
+    const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7)); // 本周一
+    const nextWed = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 9); // 下下周三（必在下一 ISO 周之后一周）
+    const offMs = nextWed.getTime() - Date.now();
+    const dateShift = [ms => {
+      const OD = Date;
+      Date = class extends OD {
+        constructor(...a) { a.length ? super(...a) : super(OD.now() + ms); }
+        static now() { return OD.now() + ms; }
+      };
+    }, offMs];
+    const r3 = await run({ init: [dateShift] });
+    assert.ok(r3.week !== r1.week, '跨周周键不同（' + r1.week + ' → ' + r3.week + '）');
+    assert.ok(r3.dseed !== r1.dseed, '跨周种子不同（' + r1.dseed + ' → ' + r3.dseed + '）');
+    assert.ok(r3.dseed != null && (r3.dseed >>> 0) === r3.dseed, '跨周种子仍为 32 位种子输入');
+    // ④ 周榜本地荣誉行 + 周成绩码：真实对局 1 波 → kill 走 recordScore → 结算周榜行像素 + dstat 落盘 + D 复制周码
+    const b = await boot(browser, base);
+    await startModeByKey(b.page, '8');
+    await b.page.waitForTimeout(600);
+    // 自动开火先攒到分数 > 0 再 kill（NV_CHEAT.kill 置 lives=1 一击即到结算——score=0 时周行 s=0
+    // 会被 sanitize 的 s>0 行规剔除，周榜 best=0）。与对决全链路「判定门槛 me.s > 0」同一口径。
+    await b.page.waitForFunction('window.NV_SNAP().score > 0', null, { timeout: 30000 });
+    await forceOver(b); // kill 循环打到结算屏（死亡路径同样落周榜）
+    const snW = await b.snap();
+    assert.ok(snW.wkRank >= 1, '周榜排行 wkRank ≥ 1（实测 ' + snW.wkRank + '）');
+    assert.ok(snW.dstat && snW.dstat.week && snW.dstat.week.key === snW.week, 'dstat.week 周键与当前周一致');
+    assert.ok(snW.dstat.week.n >= 1 && snW.dstat.week.best > 0, '本周行数 ≥1 且周最佳 > 0');
+    const dstatSaved = await b.page.evaluate('JSON.parse(localStorage.getItem("neonvoid_dstat")||"null")');
+    assert.ok(dstatSaved && dstatSaved.week && dstatSaved.week.key === snW.week && dstatSaved.week.rows.length >= 1,
+      '周维度落盘 neonvoid_dstat（rows ' + (dstatSaved && dstatSaved.week ? dstatSaved.week.rows.length : '?') + '）');
+    // 周榜荣誉行像素：结算头 whd 门对死亡路径立即放行（!G.won → whd=1）→ 金色周榜行在场
+    const H390 = 390, ly3 = Math.max(H390 * 0.378, Math.max(H390 * 0.325, H390 * 0.22 + 52) + 18);
+    const gold = async () => b.page.evaluate(([a0, c0, d0, e0]) => {
+      const img = document.getElementById('nv-canvas').getContext('2d').getImageData(a0, c0, d0 - a0, e0 - c0).data;
+      let n = 0;
+      for (let j = 0; j < img.length; j += 4) if (img[j] - img[j + 2] >= 60 && img[j] >= 120) n++;
+      return n;
+    }, [300, Math.round(ly3) - 8, 545, Math.round(ly3) + 8]);
+    let gn = 0;
+    for (let i = 0; i < 6 && gn < 25; i++) { gn = await gold(); await b.page.waitForTimeout(250); }
+    assert.ok(gn >= 25, '周榜荣誉行金色像素在场（' + gn + ' ≥ 25，「本周排行 · WEEKLY RANK #N」）');
+    await b.shot('r21-weekly-settle');
+    // D 复制周成绩码：码内 seed = 周种子、cap 15（#duelres= 对碰管线复用）
+    await b.page.waitForFunction('window.NV_BTN().btns.length > 0', null, { timeout: 10000 }); // over>0.7 键盘闸解锁
+    await b.page.keyboard.press('KeyD');
+    const clip = await waitClipboard(b.page);
+    assert.ok(clip.length > 20, '周成绩码已复制（' + clip.slice(0, 18) + '…）');
+    const parsed = codec.duelScoreUnpack(clip.replace(/^.*#duelres=/, ''));
+    assert.ok(parsed && parsed.seed === (codec.weekSeed() >>> 0), '周码 seed = 周种子（同周同卷对碰）');
+    assert.ok(parsed && parsed.cap === 15, '周码 cap = 15');
+    assert.deep(b.errors, [], '无未捕获异常');
+    await b.ctx.close();
+  });
+
   /* ================= 画质三档切换 ================= */
   s.test('画质三档：手动锁档（cfg fx=1→L0 / fx=2→L2）+ NV_CHEAT 治理器降档/回升', async () => {
     // ① 手动「高」fx=1 → 锁 L0；手动「低」fx=2 → 锁 L2（真实 neonvoid_cfg 读取路径）
@@ -620,7 +751,7 @@ async function backToTitle(b, ms) {
     // ② 码：⧉ 复制对决链接（dshare）→ 剪贴板
     await b.page.mouse.click(422, 333);
     const link = await waitClipboard(b.page);
-    assert.ok(/#duel=[A-Za-z0-9\-_]{28}$/.test(link), '剪贴板拿到 #duel= 链接：' + link);
+    assert.ok(/#duel=[A-Za-z0-9\-_]{36}$/.test(link), '剪贴板拿到 #duel= 链接：' + link);
     const code = link.split('#duel=')[1];
     const built = codec.duelUnpack(code);
     assert.ok(built, '对决码可解');
@@ -647,7 +778,7 @@ async function backToTitle(b, ms) {
     await b2.page.waitForTimeout(900); // G.over > 0.7 解锁热键
     await b2.page.keyboard.press('d');
     const scoreLink = await waitClipboard(b2.page);
-    assert.ok(/#duelres=[A-Za-z0-9\-_]{35}$/.test(scoreLink), '剪贴板拿到 #duelres= 成绩码链接');
+    assert.ok(/#duelres=[A-Za-z0-9\-_]{43}$/.test(scoreLink), '剪贴板拿到 #duelres= 成绩码链接');
     const res = codec.duelScoreUnpack(scoreLink.split('#duelres=')[1]);
     assert.ok(res, '成绩码可解');
     assert.eq(res.seed, built.seed, '成绩码 seed 与对决码一致（同码同卷）');
@@ -817,7 +948,10 @@ async function backToTitle(b, ms) {
       if ((await b0.snap()).state === 'levelup') await b0.page.keyboard.press('Digit1');
       await b0.page.waitForTimeout(200);
     }
-    await b0.waitState('playing', 8000);
+    // [R21-FLAKE] 回 playing 首帧 flushInBuf 与 rAF 轮询有 1 帧采样竞态（[FIX-LOOP1] useTimeout
+    // 锁存窗内 setTimeout 帧与 rAF 轮播乱序，页停顿 >400ms 即开窗）——等待「playing 且缓冲已清」
+    // 合取条件代替单次快照；释放证据仍由 riftCd/odCd 落表断言承担
+    await b0.page.waitForFunction('window.NV_SNAP().state === "playing" && window.NV_SNAP().inBufN === 0', null, { timeout: 8000 });
     const rel = await b0.snap();
     assert.eq(rel.inBufN, 0, '回 playing 首帧缓冲清空（原序释放）');
     assert.ok(rel.riftCd > 24 && rel.odCd > 24, '双技能窗末真实释放落表（满冷却 riftCd≈25/odCd≈30，释放延迟 ' + (Date.now() - tPress0) + 'ms 内）: ' + rel.riftCd + '/' + rel.odCd);
@@ -843,7 +977,9 @@ async function backToTitle(b, ms) {
     const inGate = await b1.snap();
     assert.eq(inGate.inBufN, 1, '波次闸窗内 Q 入缓冲');
     await b1.page.keyboard.press('Enter'); // 放行下一波
-    await b1.waitState('playing', 8000);
+    // [R21-FLAKE] 同①：wgate 放行→playing 首帧 flushInBuf 与 rAF 轮询的 1 帧竞态——
+    // 等「playing 且缓冲已清」合取条件（8s 预算 ≫ 1 帧释放延迟），riftCd>20 仍是真实释放证据
+    await b1.page.waitForFunction('window.NV_SNAP().state === "playing" && window.NV_SNAP().inBufN === 0', null, { timeout: 8000 });
     const relGate = await b1.snap();
     assert.eq(relGate.inBufN, 0, '放行后缓冲清空');
     assert.ok(relGate.riftCd > 20, '裂缝在 playing 首帧真实释放（riftCd≈25 落表）: ' + relGate.riftCd);
@@ -1366,6 +1502,36 @@ async function backToTitle(b, ms) {
     assert.deep(b.errors, [], '无未捕获异常');
     await b.shot('set-rows-844x390');
     await b.ctx.close();
+    // [R21-SLIDE2] 三档视口滑条胶囊剖面：844×320（crowd 极矮档 pitch=14，旧胶囊 18px 压下一行 ~4px）
+    // → 胶囊底边 ≤ 下一行行盒顶（NV_BTN 矩形与绘制同源，压行 4px 修复的直接证据）。
+    // 844×390 对照（pitch≈17.3 → 胶囊 17）与桌面 1280×720（pitch 40 → 胶囊 18 不变）同测；
+    // 44px 命中不回退（touchRect 外扩与视觉矩形解耦）逐档实测；字形零碰撞由「行盒相接不交叠」
+    // + 12.5px 标签（左半）/胶囊（右半）水平分带结构保证，截图留目检。
+    const slideProfile = async (tag, vp) => {
+      const b2 = await boot(browser, base, { vp });
+      await b2.page.keyboard.press('KeyS');
+      await b2.waitStage('set');
+      await b2.page.mouse.move(10, 10);
+      await b2.page.waitForTimeout(250);
+      const sg2 = (await b2.snap()).sgeom;
+      const btns2 = (await b2.page.evaluate('window.NV_BTN()')).btns.filter(x => x.act && x.act.indexOf('cfg') === 0);
+      const slBg2 = btns2.find(x => x.act === 'cfgs:bgm');
+      const slSe2 = btns2.find(x => x.act === 'cfgs:se');
+      const row2 = btns2.filter(x => x.act === 'cfg:wgate:0' || x.act === 'cfg:wgate:1');
+      assert.ok(slBg2 && slSe2 && row2.length === 2, tag + '：滑条与下一行（波间暂停）按钮在位');
+      const nextTop = Math.min(...row2.map(x => x.y));
+      assert.ok(slBg2.y + slBg2.h <= slSe2.y + 0.5, tag + '：bgm 胶囊底 ' + (slBg2.y + slBg2.h).toFixed(1) + ' ≤ se 行顶 ' + slSe2.y.toFixed(1) + '（旧 18px 胶囊压行 ~4px 已收）');
+      assert.ok(slSe2.y + slSe2.h <= nextTop + 0.5, tag + '：se 胶囊底 ' + (slSe2.y + slSe2.h).toFixed(1) + ' ≤ wgate 行顶 ' + nextTop.toFixed(1));
+      assert.ok(slBg2.h <= sg2.pitch + 0.5, tag + '：胶囊高 ' + slBg2.h + ' ≤ 行距 ' + sg2.pitch.toFixed(2) + '（钳制生效）');
+      // 44px 命中不回退：胶囊视觉高变化不改外扩命中（touchRect 与视觉矩形解耦）
+      assert.ok(slBg2.th >= 44 && slBg2.tw >= 44 && slSe2.th >= 44, tag + '：滑条 touch rect ≥44（' + slBg2.tw + '×' + slBg2.th + '）');
+      for (const r2 of row2) assert.ok(r2.th >= 44 && r2.tw >= 44, tag + '：选项胶囊 touch rect ≥44');
+      await b2.shot('r21-slide-' + tag);
+      await b2.ctx.close();
+    };
+    await slideProfile('844x320', { width: 844, height: 320 });
+    await slideProfile('844x390', VIEW);
+    await slideProfile('1280x720', { width: 1280, height: 720 });
   });
 
   /* ================= [R20-WONHD] 胜局结算头延迟入场 / [R20-KC] 击杀镜头开关 / [R20-JOY] 摇杆三档 ================= */
@@ -1429,6 +1595,12 @@ async function backToTitle(b, ms) {
     // ghost 横幅为薄荷色（R-B<0 不计入）、主文字身 ≤137 与本带相接但色 signature 不同——双保险
     let goldN = await goldCount(b.page, 320, Math.round(ny) - 9, 524, Math.round(ny) + 6);
     assert.ok(goldN < 8, '横幅存活期 ★新纪录行未入场（金色像素 ' + goldN + ' < 8）');
+    // [R21-WONHD2] 荣誉榜行带（ly2 = max(H*0.378, spBottom+9)，844×390 = 155.8 ±8 → 147.8..163.8；
+    // 与横幅副题带 144.5..157.5 相交——pre-existing 叠印修复的双窗实测窗）：金色像素计数。
+    // 横幅副题色 rgba(207,232,255)（R-B<0）不进金 signature；荣誉行金 rgba(255,220,140)（R-B=115）在位可计。
+    const ly2 = Math.max(H * 0.378, Math.round(ny) + 9 + 9); // 与渲染同式：★行 spBottom=ny+9 → 荣誉行 ≥spBottom+9
+    let honGold = await goldCount(b.page, 300, Math.round(ly2) - 8, 545, Math.round(ly2) + 8);
+    assert.ok(honGold < 8, '横幅存活期荣誉榜行未入场（金色像素 ' + honGold + ' < 8，[R21-WONHD2] whd 门让位）');
     // 横幅自灭（t≈2.3s）→ 头部 0.4s 淡入补位
     await b.page.waitForFunction('window.NV_SNAP().banner === null', null, { timeout: 6000 });
     await b.page.waitForTimeout(550);
@@ -1437,7 +1609,9 @@ async function backToTitle(b, ms) {
     assert.ok(headMax >= 150, '横幅自灭后结算大标题已补位（gold 字身 avg ~167 / mint ~201，6 采样 max ' + headMax.toFixed(1) + ' ≥ 150）');
     goldN = await goldCount(b.page, 320, Math.round(ny) - 9, 524, Math.round(ny) + 6);
     assert.ok(goldN >= 40, '★新纪录行已补位入场（金色像素 ' + goldN + ' ≥ 40，呼吸谷 alpha0.6 仍命中 signature）');
-    await b.shot('r20-won-head-after-banner');
+    honGold = await goldCount(b.page, 300, Math.round(ly2) - 8, 545, Math.round(ly2) + 8);
+    assert.ok(honGold >= 40, '荣誉榜行自灭后随头部淡入补位（金色像素 ' + honGold + ' ≥ 40，[R21-WONHD2]）');
+    await b.shot('r21-won-head-after-banner');
     await b.ctx.close();
     // ---- 路径 2：brb 连胜 2 场（连胜路径同一守卫；至横幅自灭标题带再亮）----
     const b2 = await boot(browser, base, { ls: { neonvoid_rush: JSON.stringify({ order: [0, 1], tier: 0 }) } });
@@ -1469,14 +1643,21 @@ async function backToTitle(b, ms) {
     await b2.page.waitForTimeout(900); // 同路径 1：等白闪/爆散衰减，横幅 t≈1s 仍在存活期
     sn = await b2.snap();
     assert.ok(sn.banner && sn.banner.t < 2.0, '连胜结算横幅存活期采样（t=' + sn.banner.t.toFixed(2) + '）');
-    await b2.shot('r20-won-head-streak2-banner-window'); // 目检：横幅存活期结算头让位现场
+    await b2.shot('r21-won-head-streak2-banner-window'); // 目检：横幅存活期结算头让位现场
     headMax = await bandMin(b2.page, W / 2 - 90, titleY - 24, W / 2 + 90, titleY - 6);
     assert.ok(headMax < 120, '连胜路径横幅存活期大标题同样让位（6 采样 min ' + headMax.toFixed(1) + ' < 120）');
+    // [R21-WONHD2] 连胜路径荣誉行双窗：brb 胜局 lbRank=1（新档）→ 荣誉行横幅期让位、自灭后补位
+    const ny2 = Math.max(H * 0.325, H * 0.22 + 52);
+    const ly2b = Math.max(H * 0.378, Math.round(ny2) + 9 + 9);
+    let honGold2 = await goldCount(b2.page, 300, Math.round(ly2b) - 8, 545, Math.round(ly2b) + 8);
+    assert.ok(honGold2 < 8, '连胜路径横幅存活期荣誉行未入场（金色像素 ' + honGold2 + ' < 8）');
     await b2.page.waitForFunction('window.NV_SNAP().banner === null', null, { timeout: 6000 });
     await b2.page.waitForTimeout(550);
     headMax = await bandMax(b2.page, W / 2 - 90, titleY - 24, W / 2 + 90, titleY - 6);
     assert.ok(headMax >= 150, '连胜路径横幅自灭后大标题补位（6 采样 max ' + headMax.toFixed(1) + ' ≥ 150）');
-    await b2.shot('r20-won-head-streak2');
+    honGold2 = await goldCount(b2.page, 300, Math.round(ly2b) - 8, 545, Math.round(ly2b) + 8);
+    assert.ok(honGold2 >= 40, '连胜路径荣誉行自灭后补位（金色像素 ' + honGold2 + ' ≥ 40，[R21-WONHD2]）');
+    await b2.shot('r21-won-head-streak2');
     assert.deep(b2.errors, [], '连胜路径无未捕获异常');
     await b2.ctx.close();
   });
@@ -1604,6 +1785,75 @@ async function backToTitle(b, ms) {
     assert.deep(b.errors, [], '无未捕获异常');
     await b.shot('duel-band-844x390');
     await b.ctx.close();
+  });
+  s.test('[T73-COMPACT] 极矮档 844×320 构筑网格双布局：桌面信箱式回落 7 列+卡名缩字号不跨格 · 移动全幅 10 列维持 · 两布局网格底均让位按钮带', async () => {
+    // 测试员 t73 实测：桌面信箱式（无触屏，画布 min(96vw,153.6vh)=491.5×307.2）下 10 列变体
+    // 格宽 ~37.6px < 60px 的 4 字卡名 → 名字溢出相邻格叠打不可读。修复=窄画布（W<760）回落
+    // 7 列×3 行 + 头部紧凑化（去两行提示/SEED 13px/按钮带 h22/gy0=0.055H+130）+ 卡名按格宽
+    // 缩字号 f2=min(15,floor((chw-8)/4))；移动全幅（W≥760）10 列×2 行与格宽逐像素不变。
+    const probe = async (tag, opts, expCols, expMinW) => {
+      const b = await boot(browser, base, opts);
+      // ⚔ 种子对决 chip：NV_BTN 是画布坐标，桌面信箱式需加 getBoundingClientRect 偏移
+      const hit = await b.page.evaluate(() => {
+        const chip = window.NV_BTN().btns.find(x => (x.l || '').indexOf('种子对决') >= 0);
+        if (!chip) return null;
+        const r = document.getElementById('nv-canvas').getBoundingClientRect();
+        return { x: r.left + chip.x + chip.w / 2, y: r.top + chip.y + chip.h / 2 };
+      });
+      assert.ok(hit, tag + '：种子对决 chip 在场');
+      await b.page.mouse.click(hit.x, hit.y);
+      await b.waitStage('duel');
+      await b.page.mouse.move(10, 10);
+      await b.page.waitForTimeout(200);
+      const m = await b.page.evaluate(() => {
+        const cards = window.NV_BTN().btns.filter(x => (x.act || '').indexOf('dcard:') === 0);
+        const acts = window.NV_BTN().btns.filter(x => x.act === 'dgo');
+        return {
+          n: cards.length,
+          cols: [...new Set(cards.map(x => Math.round(x.x * 10) / 10))].length,
+          rows: [...new Set(cards.map(x => x.y))].length,
+          minW: Math.round(Math.min(...cards.map(x => x.w)) * 10) / 10,
+          gridBottom: Math.round(Math.max(...cards.map(x => x.y + x.h)) * 10) / 10,
+          bandTop: Math.min(...acts.map(x => x.y))
+        };
+      });
+      assert.eq(m.n, 20, tag + '：20 张构筑卡在位');
+      assert.eq(m.cols, expCols, tag + '：列数 = ' + expCols);
+      assert.eq(m.rows, Math.ceil(20 / expCols), tag + '：行数 = ' + Math.ceil(20 / expCols));
+      assert.ok(m.minW >= expMinW, tag + '：格宽 ≥' + expMinW + '（实测 ' + m.minW + '，旧 10 列窄画布仅 ~37.6px）');
+      assert.ok(m.gridBottom <= m.bandTop - 4, tag + '：网格底 ' + m.gridBottom + ' ≤ 按钮带顶-4（' + (m.bandTop - 4).toFixed(1) + '）');
+      // 名字形像素不跨格：名字行亮字形连续段 ≤ 格宽-6（相邻卡名间必有暗隙——t73b 叠打的反证）
+      const px = await b.page.evaluate(() => {
+        const cards = window.NV_BTN().btns.filter(x => (x.act || '').indexOf('dcard:') === 0);
+        const cv = document.getElementById('nv-canvas');
+        const c2 = cv.getContext('2d');
+        const minW = Math.min(...cards.map(x => x.w));
+        const ys = [...new Set(cards.map(x => x.y))];
+        let worst = 0;
+        for (const y0 of ys) {
+          const bh = Math.round(cards[0].h * 0.6);
+          const band = c2.getImageData(0, Math.max(0, Math.round(y0 + 2)), cv.width, bh).data;
+          let s2 = -1;
+          for (let x2 = 0; x2 <= cv.width; x2++) {
+            let bright = false;
+            if (x2 < cv.width) for (let yy = 0; yy < bh; yy++) {
+              const i = (yy * cv.width + x2) * 4;
+              if (band[i] > 150 && band[i + 1] > 150 && band[i + 2] > 150) { bright = true; break; }
+            }
+            if (bright && s2 < 0) s2 = x2;
+            if ((!bright || x2 === cv.width - 1) && s2 >= 0) { worst = Math.max(worst, x2 - s2); s2 = -1; }
+          }
+        }
+        return { worst, limit: Math.round(minW - 6) };
+      });
+      assert.ok(px.worst <= px.limit, tag + '：名字字形最宽连续段 ' + px.worst + 'px ≤ 格宽-6（' + px.limit + 'px）不跨格不叠打');
+      assert.deep(b.errors, [], tag + '：无未捕获异常');
+      await b.shot('t73-duel-' + tag);
+      await b.ctx.close();
+    };
+    await probe('desk-844x320', { vp: { width: 844, height: 320 }, noTouch: true }, 7, 55);  // 信箱式 7 列（格宽 56.2 · f2=12 → 名字 48px）
+    await probe('touch-844x320', { vp: { width: 844, height: 320 } }, 10, 70);               // 移动全幅 10 列（格宽 72.8 · f2=15 不变）
+    await probe('touch-844x390', {}, 7, 100);                                                // 常规档回归（844×390 7 列不变）
   });
 
   /* ================= [R13-MIGRATE] 存档迁移实机（旧档一包加载 → 兼容 + 自愈 + 落盘迁移） ================= */

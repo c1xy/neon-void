@@ -104,7 +104,7 @@ const G = {
   rerolls: 2, touchMode: false, coop: false, q: 2, ftEma: 16, qT: 0, lastMouse: -99,
   mode: 'classic', won: false, brush: 0, brushCd: 0, waveKind: 'n', pendingWave: 0,
   muts: [], scoreMul: 1,
-  ach: [], achPop: null, grazes: 0, thornKills: 0, bombsUsed: 0, dailyRank: 0, daily: null, dstat: null,
+  ach: [], achPop: null, grazes: 0, thornKills: 0, bombsUsed: 0, dailyRank: 0, wkRank: 0, daily: null, dstat: null,
   tier: 0, tLow: 0, tHigh: 0, qToast: null, gridWaveT: 3, waveScanT: 0,
   gp: 0, errStreak: 0,
   rt: 0, newBest: false, bests: null, achRun: [], pStreak: 0,
@@ -153,17 +153,18 @@ try { G.hiscore = +localStorage.getItem('neonvoid_hiscore') || 0; } catch (e) {}
    「核心弹幕 / 每日仪式 / 与人过招 / 进阶挑战」四组归档，新玩家一眼知道先玩哪个。
    一句话描述（d）在按钮副标题常驻（移动端直接可读）；分组名画在按钮标题行右端（悬停/选中提亮）。
    boss/chaos 任务书未指定组：BOSS 连战属核心玩法 → 核心弹幕；混沌（词条 ×2 无尽）归进阶挑战。 */
-const MODE_GROUPS = { core: ['核心弹幕', COL.cyan], ritual: ['每日仪式', COL.green], vs: ['与人过招', COL.pink], adv: ['进阶挑战', COL.gold] };
+const MODE_GROUPS = { core: ['核心弹幕', COL.cyan], ritual: ['周期仪式', COL.green], vs: ['与人过招', COL.pink], adv: ['进阶挑战', COL.gold] };
 const MODES = [
   { k: 'classic', n: '经典战役', en: 'CAMPAIGN', d: '15 波推进 · 击败最终核心通关', c: '#4de3ff', key: '1', g: 'core' },
   { k: 'endless', n: '无尽深渊', en: 'ENDLESS', d: '永无止境 · 难度持续攀升', c: '#b46bff', key: '2', g: 'core' },
   { k: 'boss',    n: 'BOSS 连战', en: 'BOSS RUSH', d: '6 场核心恶战 · 终局奇点之瞳', c: '#ff5e5e', key: '3', g: 'core' },
   { k: 'chaos',   n: '混沌挑战', en: 'CHAOS', d: '随机 3 词条 · 得分×2 · 无尽', c: '#ffe233', key: '4', g: 'adv' },
   { k: 'daily',   n: '📅 每日挑战', en: 'DAILY', d: '每日同卷 · 全员同词条 · ×2 · 记连续天数', c: '#3dff9e', key: '5', g: 'ritual' },
+  { k: 'weekly',  n: '🗓 每周挑战', en: 'WEEKLY', d: '本周同卷同构筑 · 固定种子+限定构筑 · ×2 · 周一刷新', c: '#ffd24d', key: '8', g: 'ritual' },
   { k: 'versus',  n: '对抗对决', en: 'VERSUS', d: 'P2 操控 BOSS · 1v1 决斗', c: '#ff2e7e', key: '6', g: 'vs' },
   { k: 'graze',   n: '擦弹专精', en: 'GRAZE RUN', d: '开火封印 · 擦弹即得分 · 无尽', c: '#eaff6a', key: '7', g: 'adv' }
 ];
-const MODE_TAG = { classic: '经典', endless: '无尽', boss: '连战', chaos: '混沌', daily: '每日', versus: '对抗', ghost: '残影', graze: '擦弹', brb: '连战构建', duel: '对决' };
+const MODE_TAG = { classic: '经典', endless: '无尽', boss: '连战', chaos: '混沌', daily: '每日', weekly: '每周', versus: '对抗', ghost: '残影', graze: '擦弹', brb: '连战构建', duel: '对决' };
 // 结算战报/验尸海报的模式名：brb（构建器连战）不在 MODES 里，ghost 有专属称谓，统一从这里取
 function modeName() {
   if (G.mode === 'ghost') return '残影讨伐 · GHOST';
@@ -234,6 +235,29 @@ function dailySeed() {
   const d = new Date();
   let h = (d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate()) >>> 0;
   // [DAILY1] 日期（如 20261108）先过 32 位混合哈希再播种，相邻日期的卷面不线性相关
+  h = Math.imul(h ^ h >>> 16, 0x45d9f3b) >>> 0;
+  h = Math.imul(h ^ h >>> 16, 0x45d9f3b) >>> 0;
+  return (h ^ h >>> 16) >>> 0;
+}
+/* [R21-WEEKLY] 每周挑战的周维度（ISO 8601：周一为一周之首，周归属以周四所在年为准）：
+   weekKey 返回 '2026-W48' 形态；weekSeed 对 key 逐字符 0x45d9f3b 混合哈希（与 dailySeed 同族，
+   相邻周卷面不线性相关）。与 dailySeed 同纪律：内部 new Date()（可注入测试沙箱），玩法流播种
+   走 startGame 的 srand(weekSeed())，表现随机仍走 Math.random 不耗种子。 */
+function weekKey(d) {
+  const dt = d ? new Date(d) : new Date();
+  const t = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  const day = (t.getDay() + 6) % 7; // 0=周一
+  t.setDate(t.getDate() - day + 3); // 本周四（ISO 周锚点）
+  const isoY = t.getFullYear();
+  const th = new Date(isoY, 0, 4);
+  th.setDate(th.getDate() - ((th.getDay() + 6) % 7) + 3); // 第 1 周的周四
+  const wk = Math.floor((t - th) / 604800000) + 1;
+  return isoY + '-W' + (wk < 10 ? '0' + wk : wk);
+}
+function weekSeed() {
+  const k = weekKey();
+  let h = 2166136261; // FNV 偏移基
+  for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 0x45d9f3b) >>> 0;
   h = Math.imul(h ^ h >>> 16, 0x45d9f3b) >>> 0;
   h = Math.imul(h ^ h >>> 16, 0x45d9f3b) >>> 0;
   return (h ^ h >>> 16) >>> 0;
@@ -311,7 +335,21 @@ function sanitizeDstat(raw) {
     best: (ds.best && typeof ds.best === 'object' && typeof ds.best.s === 'number' && isFinite(ds.best.s) && ds.best.s > 0)
       ? { s: Math.floor(ds.best.s), w: typeof ds.best.w === 'number' && isFinite(ds.best.w) ? Math.max(0, Math.floor(ds.best.w)) : 0, c: typeof ds.best.c === 'number' && isFinite(ds.best.c) ? Math.max(0, Math.floor(ds.best.c)) : 0, t: +ds.best.t || 0 }
       : { s: 0, w: 0, c: 0, t: 0 },
-    mcombo: typeof ds.mcombo === 'number' && isFinite(ds.mcombo) && ds.mcombo > 0 ? Math.floor(ds.mcombo) : 0
+    mcombo: typeof ds.mcombo === 'number' && isFinite(ds.mcombo) && ds.mcombo > 0 ? Math.floor(ds.mcombo) : 0,
+    // [R21-WEEKLY] 周维度：{ key: '2026-W48', rows: [{s,w,c,t}×≤5] }——key 非 ISO 周形态或 rows 坏形状
+    // → 整个 week 归 null（recordScore 的 weekly 分支会在下一局按当前周重建）
+    week: (ds.week && typeof ds.week === 'object' && !Array.isArray(ds.week) &&
+      typeof ds.week.key === 'string' && /^\d{4}-W\d{2}$/.test(ds.week.key) && Array.isArray(ds.week.rows))
+      ? {
+        key: ds.week.key,
+        rows: ds.week.rows
+          .map(r2 => (r2 && typeof r2 === 'object' && !Array.isArray(r2) && typeof r2.s === 'number' && isFinite(r2.s) && r2.s > 0)
+            ? { s: Math.floor(r2.s), w: typeof r2.w === 'number' && isFinite(r2.w) ? Math.max(0, Math.floor(r2.w)) : 0, c: typeof r2.c === 'number' && isFinite(r2.c) ? Math.max(0, Math.floor(r2.c)) : 0, t: +r2.t || 0 }
+            : null)
+          .filter(Boolean)
+          .slice(0, 5)
+      }
+      : null
   };
   if (out.last && out.last !== today && !out.streak) out.last = ''; // streak 丢失时 last 也作废，避免跨天误续
   return out;
@@ -392,9 +430,10 @@ const GUIDE = [
     '每 5 波出现 BOSS，半血进入狂暴二阶段；第 3/6 波有陨石风暴/精英突击事件',
     '六大 BOSS 轮番镇守：奇点之瞳的新星爆发极难缠；无尽第 30 波起进入深渊回廊，敌潮全面升格',
     '敌人掉落：T 三重火力 · R 极速射击 · S 能量护盾 · B 炸弹 · H 回复生命',
-    '七大模式：经典 15 波 · 无尽深渊 · BOSS 连战 · 混沌/每日词条 · 擦弹专精 · 对抗对决 · 残影悬赏',
+    '八大模式：经典 15 波 · 无尽深渊 · BOSS 连战 · 混沌/每日/每周词条 · 擦弹专精 · 对抗对决 · 残影悬赏',
     '混沌与每日模式击杀 BOSS 可进化词条；结算按 C 复制战报 · T 返回主界面',
-    '每日挑战（按 5）：同一天所有玩家同布局同词条；结算展示本机今日最佳与连续挑战天数'
+    '每日挑战（按 5）：同一天所有玩家同布局同词条；结算展示本机今日最佳与连续挑战天数',
+    '每周挑战（按 8）：ISO 周一刷新固定种子+限定构筑，同周全员同卷；结算展示周榜排行，按 D 复制周成绩码'
   ] },
   { t: '操作指南', lines: [
     'P1：WASD 移动 · 鼠标瞄准开火 · 左 Shift 冲刺 · 空格 炸弹 · Q / E / X 释放技能',
@@ -855,29 +894,55 @@ const CBPAL = {
 const MILES = [[10, '连击大师', 'COMBO MASTER'], [20, '势不可挡', 'UNSTOPPABLE'], [30, '超神!', 'GODLIKE'],
   [50, '虚空行者', 'VOID WALKER'], [75, '传奇', 'LEGENDARY'], [100, '超越人类', 'BEYOND HUMAN']];
 const UPGRADES = [
-  { k: 'dmg',    n: '火力强化', en: 'DAMAGE',    d: '子弹伤害 +1',             c: '#ff6a3c', max: 5 },
-  { k: 'rate',   n: '超频射控', en: 'FIRE RATE', d: '射击速度 +22%',           c: '#ffc233', max: 5 },
-  { k: 'shot',   n: '弹幕矩阵', en: 'MULTISHOT', d: '额外 +1 道散射弹道',      c: '#3dff9e', max: 3 },
-  { k: 'spd',    n: '矢量引擎', en: 'ENGINE',    d: '移动速度 +12%',           c: '#38c8ff', max: 4 },
-  { k: 'mag',    n: '引力磁轨', en: 'MAGNET',    d: '经验水晶拾取范围 +45%',   c: '#b46bff', max: 3 },
-  { k: 'armor',  n: '装甲重构', en: 'ARMOR',     d: '生命上限 +1 并回复 1 点', c: '#ff7ab8', max: 3 },
-  { k: 'pierce', n: '贯穿弹头', en: 'PIERCE',    d: '子弹可多穿透 1 个敌人',   c: '#4de3ff', max: 2 },
-  { k: 'crit',   n: '弱点扫描', en: 'CRITICAL',  d: '暴击率 +12%（双倍伤害）', c: '#ffe233', max: 4 },
-  { k: 'combo',  n: '连锁协议', en: 'COMBO',     d: '连击持续时间 +1.5 秒',    c: '#ff2e7e', max: 3 },
-  { k: 'dashcd', n: '超导闪现', en: 'PHASE DASH', d: '冲刺冷却 -22% · 冲刺无敌 +0.05 秒', c: '#3ddfff', max: 3 },
-  { k: 'xpgem',  n: '虚空结晶', en: 'VOID CRYSTAL', d: '经验水晶获取 +25%',        c: '#8aff4d', max: 3 },
-  { k: 'grazef', n: '擦弹领域', en: 'GRAZE FIELD', d: '擦弹范围 +40% · 擦弹充能 +50%',  c: '#eaff6a', max: 2 },
-  { k: 'blast',  n: '死亡绽放', en: 'DEATH BLOOM', d: '敌人死亡绽放冲击波，波及周围敌人与弹幕', c: '#ff5577', max: 3 },
-  { k: 'revive', n: '共鸣核心', en: 'RESONANCE CORE', d: '获得 1 枚共鸣核心 · 致命伤时原地重生', c: '#ff9ade', max: 2 }
+  // [R21-CARDS] 全员 w=抽卡权重（20 张合计恰为 1，unit 断言锚点）：rollCards 改权重轮盘——
+  // 每张恰耗 1 次 rnd()（与旧均匀抽同耗），同码同卷口径不变；权重差 = 核心输出卡略高、
+  // 条件/成长卡略低，稀释满级死池被 3 张同质卡占满的概率。
+  { k: 'dmg',    n: '火力强化', en: 'DAMAGE',    d: '子弹伤害 +1',             c: '#ff6a3c', max: 5, w: 0.07 },
+  { k: 'rate',   n: '超频射控', en: 'FIRE RATE', d: '射击速度 +22%',           c: '#ffc233', max: 5, w: 0.07 },
+  { k: 'shot',   n: '弹幕矩阵', en: 'MULTISHOT', d: '额外 +1 道散射弹道',      c: '#3dff9e', max: 3, w: 0.06 },
+  { k: 'spd',    n: '矢量引擎', en: 'ENGINE',    d: '移动速度 +12%',           c: '#38c8ff', max: 4, w: 0.055 },
+  { k: 'mag',    n: '引力磁轨', en: 'MAGNET',    d: '经验水晶拾取范围 +45%',   c: '#b46bff', max: 3, w: 0.05 },
+  { k: 'armor',  n: '装甲重构', en: 'ARMOR',     d: '生命上限 +1 并回复 1 点', c: '#ff7ab8', max: 3, w: 0.06 },
+  { k: 'pierce', n: '贯穿弹头', en: 'PIERCE',    d: '子弹可多穿透 1 个敌人',   c: '#4de3ff', max: 2, w: 0.05 },
+  { k: 'crit',   n: '弱点扫描', en: 'CRITICAL',  d: '暴击率 +12%（双倍伤害）', c: '#ffe233', max: 4, w: 0.055 },
+  { k: 'combo',  n: '连锁协议', en: 'COMBO',     d: '连击持续时间 +1.5 秒',    c: '#ff2e7e', max: 3, w: 0.055 },
+  { k: 'dashcd', n: '超导闪现', en: 'PHASE DASH', d: '冲刺冷却 -22% · 冲刺无敌 +0.05 秒', c: '#3ddfff', max: 3, w: 0.05 },
+  { k: 'xpgem',  n: '虚空结晶', en: 'VOID CRYSTAL', d: '经验水晶获取 +25%',        c: '#8aff4d', max: 3, w: 0.055 },
+  { k: 'grazef', n: '擦弹领域', en: 'GRAZE FIELD', d: '擦弹范围 +40% · 擦弹充能 +50%',  c: '#eaff6a', max: 2, w: 0.045 },
+  { k: 'blast',  n: '死亡绽放', en: 'DEATH BLOOM', d: '敌人死亡绽放冲击波，波及周围敌人与弹幕', c: '#ff5577', max: 3, w: 0.045 },
+  { k: 'revive', n: '共鸣核心', en: 'RESONANCE CORE', d: '获得 1 枚共鸣核心 · 致命伤时原地重生', c: '#ff9ade', max: 2, w: 0.04 },
+  // [R21-CARDS] 构筑卡 14→20：新增 6 张（机制消费点见 applyUpgrade / updBullets / updEnemies /
+  // killEnemy 注释）。默认外观不变：所有新表现（灼烧火星/爆炸换色）只在持有对应卡后出现。
+  { k: 'burn',   n: '灼烧弹头', en: 'EMBER ROUNDS', d: '命中点燃：每秒 2×等级 伤害 · 持续 2.5 秒', c: '#ff9a3c', max: 3, w: 0.05 },
+  { k: 'det',    n: '引爆协议', en: 'DETONATION', d: '灼烧中敌人死亡即爆炸波及四周（协同灼烧：范围 +40%）', c: '#ff5577', max: 2, w: 0.04 },
+  { k: 'shield', n: '相位护盾', en: 'AEGIS', d: '每 14 秒回充 1 层护盾抵消一次受击（2 级：10 秒）', c: '#3ddfff', max: 2, w: 0.04 },
+  { k: 'reflect', n: '荆棘反射', en: 'SPIKE AURA', d: '护盾在场时碰撞反伤 6×等级（协同护盾：反伤 ×2）', c: '#8aff4d', max: 3, w: 0.038 },
+  { k: 'cryo',   n: '冷凝弹头', en: 'CRYO ROUNDS', d: '命中减速 35%+8%/级 · 持续 1.2 秒', c: '#7ee8ff', max: 3, w: 0.042 },
+  { k: 'rewind', n: '时序回溯', en: 'REWIND', d: '立即获得 2 次升级重抽机会', c: '#b46bff', max: 2, w: 0.03 }
 ];
+/* [R21-SYN] 构筑协同：成对卡同时 ≥1 级触发的组合加成，表驱动一处定义（unit 断言锚点：
+   池大小 / 协同数值 / 权重和）。机制消费点：burn×det → killEnemy 引爆范围 ×bonus；
+   shield×reflect → updEnemies 碰撞反伤 ×bonus；crit×pierce → applyUpgrade 暴击率 +bonus/级。 */
+const SYNERGIES = [
+  { a: 'burn', b: 'det', bonus: 1.4, d: '灼烧×引爆 · 引爆范围 +40%' },
+  { a: 'shield', b: 'reflect', bonus: 2, d: '护盾×反伤 · 反伤伤害 ×2' },
+  { a: 'crit', b: 'pierce', bonus: 0.06, d: '暴击×贯穿 · 暴击率 +6%' }
+];
+function synOwned(a, b) { return (G.up[a] || 0) > 0 && (G.up[b] || 0) > 0; }
 function rollCards() {
   G.cardT = 0;
-  // 擦弹专精：开火被封印，纯火力卡（伤害/射速/弹道/穿透/暴击）不再进卡池，避免开出无效构筑
-  const GRAZE_NO = { dmg: 1, rate: 1, shot: 1, pierce: 1, crit: 1 };
+  // 擦弹专精：开火被封印，纯火力卡（伤害/射速/弹道/穿透/暴击 + 灼烧/冷凝/引爆等弹头依赖卡）
+  // 不再进卡池，避免开出无效构筑
+  const GRAZE_NO = { dmg: 1, rate: 1, shot: 1, pierce: 1, crit: 1, burn: 1, cryo: 1, det: 1 };
   const pool = UPGRADES.filter(u => !(G.mode === 'graze' && GRAZE_NO[u.k]) && (G.up[u.k] || 0) < u.max);
   const picks = [];
   while (picks.length < 3 && pool.length) {
-    picks.push(pool.splice(RGI(0, pool.length - 1), 1)[0]);
+    // [R21-CARDS] 权重轮盘：按卡 w 相对池内权重和抽样（仍每张恰耗 1 次 rnd()，同码同卷口径不变）
+    const tot = pool.reduce((a2, u) => a2 + u.w, 0);
+    let rr = rnd() * tot, pick = pool[pool.length - 1];
+    for (const u of pool) { rr -= u.w; if (rr <= 0) { pick = u; break; } }
+    pool.splice(pool.indexOf(pick), 1);
+    picks.push(pick);
   }
   if (!picks.length) {
     G.pending = 0; G.cards = []; G.state = 'playing';
@@ -933,14 +998,34 @@ function applyUpgrade(k) {
   else if (k === 'spd') G.spdMul *= 1.12;
   else if (k === 'mag') G.magnet *= 1.45;
   else if (k === 'armor') G.lives = Math.min(9, G.lives + 1);
-  else if (k === 'pierce') G.pierce += 1;
-  else if (k === 'crit') G.critC = Math.min(0.6, G.critC + 0.12);
+  else if (k === 'pierce') { G.pierce += 1; if ((G.up.crit || 0) > 0) G.critC = Math.min(0.6, G.critC + SYNERGIES[2].bonus); } // [R21-SYN] crit×pierce：+6%/级（表驱动）
+  else if (k === 'crit') G.critC = Math.min(0.6, G.critC + 0.12 + ((G.up.pierce || 0) > 0 ? SYNERGIES[2].bonus : 0)); // [R21-SYN] crit×pierce：本卡等级也吃协同
   else if (k === 'combo') G.comboDur += 1.5;
   else if (k === 'dashcd') G.dashMul *= 0.78;
   else if (k === 'xpgem') G.xpMul *= 1.25;
   else if (k === 'grazef') { G.grazeR = Math.min(48, G.grazeR * 1.4); G.grazeP *= 1.5; }
   else if (k === 'revive') G.revives = (G.revives || 0) + 1;
-  // blast 为被动卡：等级经 G.up.blast 在 killEnemy / update 中生效，无需即时状态
+  else if (k === 'rewind') G.rerolls = Math.min(9, (G.rerolls || 0) + 2); // [R21-CARDS] 时序回溯：+2 重抽
+  else if (k === 'shield') { G.shRegen = 0; if (!G.shield) G.shield = true; } // [R21-CARDS] 相位护盾：入手即挂盾，此后按计时回充（update 护盾段）
+  // burn/cryo 为弹头附带卡、det/reflect 为被动卡：等级经 G.up.* 在 updBullets / killEnemy /
+  // updEnemies / update 中生效，无需即时状态
+}
+/* [R21-WEEKLY] 限定构筑：从周种子纯哈希衍生（不消耗玩法随机流——表现随机与构筑选型都不碰
+   RSTATE），每周固定 4 张卡各 2 级（钳到卡 max 与 7）。同周全员同构筑，跨周随种子轮换；
+   startGame('weekly') 预挂此构筑（与对决码同管线，armor/revive/shield 副作用一致）。 */
+function weeklyDeck(seed) {
+  let h = (seed != null ? seed : weekSeed()) >>> 0;
+  const lv = UPGRADES.map(() => 0);
+  const taken = {};
+  for (let n = 0; n < 4; n++) {
+    h = Math.imul(h ^ h >>> 15, 0x45d9f3b) >>> 0;
+    h = Math.imul(h ^ h >>> 13, 0x2545F491) >>> 0;
+    let i = h % UPGRADES.length;
+    for (let g = 0; g < UPGRADES.length && taken[i]; g++) i = (i + 1) % UPGRADES.length; // 线性探测去重
+    taken[i] = 1;
+    lv[i] = CL(2, 0, Math.min(7, UPGRADES[i].max));
+  }
+  return lv;
 }
 function pickCard(i) {
   const c = G.cards[i];
@@ -1201,12 +1286,12 @@ function startGame(gmode, pmode) {
   G.won = false; G.brush = 0; G.brushCd = 0; G.lbRank = 0; G.waveKind = 'n';
   G.endSnap = null; G.chainCode = null; autopsyCache = null; // [FIX-MEM1] 上一局的快照与海报全部释放（R 键重开不经过 goTitle）
   G.muts = []; G.scoreMul = 1;
-  G.grazes = 0; G.thornKills = 0; G.bombsUsed = 0; G.dailyRank = 0; G.achPop = null;
+  G.grazes = 0; G.thornKills = 0; G.bombsUsed = 0; G.dailyRank = 0; G.wkRank = 0; G.achPop = null;
   G.rt = 0; G.newBest = false;
   G.achRun = [];
   G.pStreak = 0;
   G.ultra = 0; G.sgT = 0; G.sgKills = 0; G.ultraCasts = 0; G.rank = 'D';
-  G.mutE = []; G.evoN = 0; G.thornQ = null; G.shRe = 0;
+  G.mutE = []; G.evoN = 0; G.thornQ = null; G.shRe = 0; G.shRegen = 0; // [R21-CARDS] 相位护盾回充计时随局复位
   G.abyss = false; G.revives = 0; if (G.blastQ) G.blastQ.length = 0; else G.blastQ = [];
   if (G.bossBoomQ) G.bossBoomQ.length = 0; else G.bossBoomQ = []; // [R18-BOOM] 分帧爆散队列绝不跨局滞留
   G.rec = { px: [], py: [], bx: [], by: [], eb: [] }; G.rcF = 0;
@@ -1224,16 +1309,24 @@ function startGame(gmode, pmode) {
     if (gmode === 'duel') gmode = 'classic';
     G.duelRun = null;
   }
+  // [R21-WEEKLY] 每周挑战快照：种子=ISO 周哈希（weekSeed，周一为界全周固定），构筑=种子衍生的
+  // 限定构筑（weeklyDeck 纯哈希选卡，不消耗玩法随机流）。复用 duelRun 管线：成绩码 duelFromRun /
+  // 对决史 duelRecordRun / 波次上限 winGame 判定同源；词条三连与升级流共用 RSTATE 播种纪律。
+  if (gmode === 'weekly') {
+    G.duelRun = { seed: weekSeed(), cap: 15, lv: weeklyDeck(weekSeed()) };
+  }
   // [DAILY1] 开局播种：每日=本地日期哈希（同一天全员同卷）；种子对决=对决码里的 seed（同码同卷）；
-  // 其他模式=运行时熵（体感与纯随机一致）。
+  // 每周挑战=ISO 周哈希（同周全员同卷同构筑）；其他模式=运行时熵（体感与纯随机一致）。
   // 玩法随机一律走 RSTATE 流；不再整体替换 Math.random（表现层随机与其解耦，见 DAILY1 注释块）。
   G.dseed = null;
   if (gmode === 'daily') { G.dseed = dailySeed(); srand(G.dseed); } // [DAILY2] 记录种子输入（NV_SNAP.dseed 断言用，帧序无关）
   else if (gmode === 'duel') srand(G.duelRun.seed);
+  else if (gmode === 'weekly') { G.dseed = G.duelRun.seed; srand(G.dseed); } // [R21-WEEKLY] 记录周种子输入（同 dseed 断言面）
   else srand((((Math.random() * 4294967296) >>> 0) ^ (Date.now() & 0x7fffffff) ^ (performance.now() * 1000 & 0x7fffffff)) >>> 0);
-  // 种子对决：对决码自带初始构筑——按 v3 卡位顺序预挂卡等（与三选一升级同管线，armor/revive 副作用一致），
-  // 等级/升级需求同步推算，保证「同码同构筑同升级随机流」（同事件顺序下三选一序列逐位一致）
-  if (gmode === 'duel' && G.duelRun) {
+  // 种子对决：对决码自带初始构筑——按卡位顺序预挂卡等（与三选一升级同管线，armor/revive 副作用一致），
+  // 等级/升级需求同步推算，保证「同码同构筑同升级随机流」（同事件顺序下三选一序列逐位一致）；
+  // [R21-WEEKLY] 每周挑战的限定构筑走同一预挂管线
+  if ((gmode === 'duel' || gmode === 'weekly') && G.duelRun) {
     let lvSum = 0;
     UPGRADES.forEach((u, i) => {
       const lv = CL(Math.floor(G.duelRun.lv[i] || 0), 0, Math.min(7, u.max));
@@ -1271,7 +1364,7 @@ function startGame(gmode, pmode) {
   if (G.mode === 'graze') {
     banner('擦弹专精', 'GRAZE RUN · 开火封印 · 贴身擦弹得分 · 敌人掠过即撤离', '#eaff6a');
   }
-  if (G.mode === 'chaos' || G.mode === 'daily' || G.mode === 'duel') {
+  if (G.mode === 'chaos' || G.mode === 'daily' || G.mode === 'duel' || G.mode === 'weekly') {
     const pool2 = MUTATORS.map(m => m.k);
     for (let i = 0; i < 3; i++) G.muts.push(pool2.splice(Math.floor(rnd() * pool2.length), 1)[0]);
     G.scoreMul = 2;
@@ -1280,6 +1373,10 @@ function startGame(gmode, pmode) {
     const names = G.muts.map(k2 => MUTATORS.find(m => m.k === k2).n).join(' · ');
     if (G.mode === 'daily') {
       banner('每日挑战 ' + dateStr(), 'DAILY RUN · 全员同卷 · ' + names, '#3dff9e');
+    } else if (G.mode === 'weekly') {
+      // [R21-WEEKLY] 周卷横幅：同周全员同卷同构筑（限定构筑列进副题，与每日「同卷」口径对齐）
+      const deckN = G.duelRun ? G.duelRun.lv.filter(v => v > 0).length : 0;
+      banner('每周挑战 ' + weekKey(), 'WEEKLY · 同周同卷同构筑（限定 ' + deckN + ' 卡）· ' + names, '#ffd24d');
     } else if (G.mode === 'duel') {
       banner('种子对决 ' + duelSeedText(G.duelRun.seed), 'SEED DUEL · 同码同卷 · ' + G.duelRun.cap + ' 波 · ' + names, '#ff9a3c');
     } else {
@@ -1388,8 +1485,24 @@ function recordScore() {
     // [SHADOW1] 本局采样落盘（同日取更高分），供明日「召唤昨日之影」回放
     shadowSaveRun();
   }
-  // [DUEL2] 种子对决：我方成绩入对决史（同 seed 一条；对手成绩码已到过则当场判胜负）
-  if (G.mode === 'duel') duelRecordRun();
+  // [R21-WEEKLY] 周维度留存（dstat.week）：weekKey 变更（新一周）即重开周榜；同周累计本周前 5 行
+  // 与排行（G.wkRank 供结算「本周排行」荣誉行）。streak/last 等每日字段不受周榜影响。
+  if (G.mode === 'weekly') {
+    const ds = sanitizeDstat(JSON.stringify(G.dstat || {}));
+    const wk = weekKey();
+    if (!ds.week || ds.week.key !== wk) ds.week = { key: wk, rows: [] };
+    const wrec = { s: Math.floor(G.score), w: G.wave, c: G.maxCombo, t: Date.now() };
+    ds.week.rows.push(wrec);
+    ds.week.rows.sort((a2, b2) => b2.s - a2.s);
+    ds.week.rows = ds.week.rows.slice(0, 5);
+    const wrk = ds.week.rows.indexOf(wrec);
+    G.wkRank = wrk >= 0 ? wrk + 1 : 0;
+    G.dstat = ds;
+    try { localStorage.setItem('neonvoid_dstat', JSON.stringify(ds)); } catch (e) {}
+  }
+  // [DUEL2] 种子对决：我方成绩入对决史（同 seed 一条；对手成绩码已到过则当场判胜负）；
+  // [R21-WEEKLY] 每周挑战同律（seed=周种子 → 周码对碰同一 judgeDuel 管线， duelres 页判胜负）
+  if (G.mode === 'duel' || G.mode === 'weekly') duelRecordRun();
 }
 const RK = { S: COL.gold, A: COL.green, B: COL.cyan, C: COL.purple, D: COL.dim }; // [UI-COL] 评级色并入色板
 const RN = { S: '传说 · LEGEND', A: '宗师 · MASTER', B: '精英 · ELITE', C: '行者 · RUNNER', D: '新兵 · ROOKIE' };
@@ -1399,8 +1512,8 @@ function calcRank() {
   const bars = (G.mode === 'boss' || G.mode === 'brb') ? [25000, 16000, 10000, 5000]
     : G.mode === 'graze' ? [45000, 28000, 16000, 7000]
     : G.mode === 'versus' || G.mode === 'ghost' ? [8000, 5000, 3000, 1500]
-    // 种子对决沿用每日线：同为 ×2 词条卷，且不与其他形态直接比较
-    : G.mode === 'daily' || G.mode === 'duel' ? [70000, 46000, 28000, 13000]
+    // 种子对决沿用每日线：同为 ×2 词条卷，且不与其他形态直接比较；[R21-WEEKLY] 每周挑战同线（同 ×2 限定构筑卷）
+    : G.mode === 'daily' || G.mode === 'duel' || G.mode === 'weekly' ? [70000, 46000, 28000, 13000]
     : (G.mode === 'classic' ? [30000, 20000, 12000, 6000] : [60000, 40000, 25000, 12000]);
   let r = 'D';
   if (G.score >= bars[3]) r = 'C';
@@ -1480,10 +1593,13 @@ function copyText(s, cb) {
 // v3 布局（24 字节）：[ver=3, 14×卡等级, 波次u16, 得分u24, 擦弹u16, 击杀链u8, XOR校验] → 32 字符
 // v2（22 字节，12 张卡）/ v1（19 字节，9 张卡）仍可解析（旧悬赏链接不失效），缺省卡等级视为 0；新码一律发 v3。
 const B64U = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-const BOUNTY_VER = 3;
-const BOUNTY_LEGACY = { 1: 9, 2: 12 }; // 旧版本号 → 当时卡数（v1 九张卡 / v2 十二张卡）
-// 14 张卡 → 10 种弹幕模式（radial/spread/spiral/aimed/wall/blink/charge/nova + 双螺旋/镜面折返）
-const GHOST_MAP = ['aimed', 'spiral', 'spread', 'charge', 'wall', 'radial', 'blink', 'spiral', 'wall', 'mirror', 'dspin', 'wall', 'nova', 'radial'];
+const BOUNTY_VER = 4;
+// [R21-CARDS] 卡池 14→20：码位随 UPGRADES.length 变长（24→30 字节）→ v4 = 当前卡数；
+// v3 及更早按 BOUNTY_LEGACY 表宽读入，旧码缺省的新卡位等级视为 0
+const BOUNTY_LEGACY = { 1: 9, 2: 12, 3: 14 }; // 旧版本号 → 当时卡数（v1 九张卡 / v2 十二张卡 / v3 十四张卡）
+// 20 张卡 → 10 种弹幕模式（radial/spread/spiral/aimed/wall/blink/charge/nova + 双螺旋/镜面折返）；
+// [R21-CARDS] 卡池扩到 20 后补齐 6 个新卡位（v3 旧码 14 卡位以外的等级视为 0，不受影响）
+const GHOST_MAP = ['aimed', 'spiral', 'spread', 'charge', 'wall', 'radial', 'blink', 'spiral', 'wall', 'mirror', 'dspin', 'wall', 'nova', 'radial', 'spiral', 'wall', 'radial', 'aimed', 'spread', 'nova'];
 function b64uEnc(bytes) {
   let out = '';
   let i = 0;
@@ -1674,10 +1790,13 @@ function loadRush() {
 // 悬赏码家族新成员：#duel=（对决码）/ #duelres=（成绩码），与 #bounty= / #rush= 相互独立。
 // 对决码 v1 布局（21 字节）：[ver=1, seed u32×4, 14×初始卡等级, 波次上限 u8, XOR校验] → 28 字符 base64url。
 //   seed 任意 32 位（构建器「今日日期」档即 dailySeed() 的输出）——同码播种 RSTATE 后同布局同词条同升级随机流。
-//   卡等级沿用悬赏码 v3 的 14 卡位（UPGRADES 顺序，0..min(7,卡max)）。
+//   卡等级沿用悬赏码的当前卡位（[R21-CARDS] v4 起 20 卡位，UPGRADES 顺序，0..min(7,卡max)）。
 // 成绩码 v1 布局（26 字节）：[ver=1, seed u32×4, cap u8, 14×卡等级, 得分 u24, 波次 u8, 标志位, XOR校验] → 35 字符。
 //   标志位：bit0=通关(打满上限)；bit2-4=评级序号（0..4 → SABCD）。码内带 cap/构筑 → 对手没打过也能直接迎战。
-const DUEL_VER = 1;
+// [R21-CARDS] 卡池 14→20：对决码/成绩码卡位随之变长（21→27 / 26→32 字节）→ DUEL_VER=2 为当前版本，
+// v1（14 卡位）按 DUEL_LEGACY 宽度读入，缺省的新卡位等级视为 0。
+const DUEL_VER = 2;
+const DUEL_LEGACY = { 1: 14 }; // 旧版本号 → 当时卡数（v1：20 卡扩充前）
 const DUEL_CAPS = [5, 10, 15, 20];
 const RKN = 'SABCD';
 function duelSeedText(seed) { return '#' + String((seed >>> 0).toString(16).toUpperCase()).padStart(8, '0'); }
@@ -1702,15 +1821,19 @@ function duelUnpack(code) {
   const s0 = String(code || '').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
   const b = b64uDec(s0);
   const NC = UPGRADES.length;
-  if (!b || b.length !== 5 + NC + 2 || b[0] !== DUEL_VER) return null;
+  // v2：当前卡数；v1：历史卡数（DUEL_LEGACY 表），旧码缺省的新卡等级视为 0
+  let n = 0;
+  if (b && b[0] === DUEL_VER && b.length === 5 + NC + 2) n = NC;
+  else if (b && DUEL_LEGACY[b[0]] && b.length === 5 + DUEL_LEGACY[b[0]] + 2) n = DUEL_LEGACY[b[0]];
+  if (!n) return null;
   if (s0.length !== Math.ceil(b.length * 8 / 6)) return null;
   let x = 0;
   for (let i = 0; i < b.length - 1; i++) x ^= b[i];
   if (x !== b[b.length - 1]) return null;
   const seed = ((b[1] << 24) | (b[2] << 16) | (b[3] << 8) | b[4]) >>> 0;
   const lv = [];
-  for (let i = 0; i < NC; i++) lv.push(CL(b[5 + i], 0, UPGRADES[i] ? Math.min(7, UPGRADES[i].max) : 7));
-  return { seed, lv, cap: CL(b[5 + NC], 1, 99) };
+  for (let i = 0; i < NC; i++) lv.push(i < n ? CL(b[5 + i], 0, UPGRADES[i] ? Math.min(7, UPGRADES[i].max) : 7) : 0);
+  return { seed, lv, cap: CL(b[5 + n], 1, 99) };
 }
 function duelURL(code) {
   try { return location.href.split('#')[0] + '#duel=' + code; }
@@ -1751,15 +1874,19 @@ function duelScoreUnpack(code) {
   const s0 = String(code || '').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
   const b = b64uDec(s0);
   const NC = UPGRADES.length;
-  if (!b || b.length !== 9 + NC + 3 || b[0] !== DUEL_VER) return null;
+  // [R21-CARDS] v2：当前卡数；v1：历史 14 卡位（DUEL_LEGACY），旧码缺省的新卡等级视为 0
+  let n = 0;
+  if (b && b[0] === DUEL_VER && b.length === 9 + NC + 3) n = NC;
+  else if (b && DUEL_LEGACY[b[0]] && b.length === 9 + DUEL_LEGACY[b[0]] + 3) n = DUEL_LEGACY[b[0]];
+  if (!n) return null;
   if (s0.length !== Math.ceil(b.length * 8 / 6)) return null;
   let x = 0;
   for (let i = 0; i < b.length - 1; i++) x ^= b[i];
   if (x !== b[b.length - 1]) return null;
   const seed = ((b[1] << 24) | (b[2] << 16) | (b[3] << 8) | b[4]) >>> 0;
   const lv = [];
-  for (let i = 0; i < NC; i++) lv.push(CL(b[6 + i], 0, UPGRADES[i] ? Math.min(7, UPGRADES[i].max) : 7));
-  const o = 6 + NC; // 得分 u24 起点（ver1+seed4+cap1+卡14 之后）
+  for (let i = 0; i < NC; i++) lv.push(i < n ? CL(b[6 + i], 0, UPGRADES[i] ? Math.min(7, UPGRADES[i].max) : 7) : 0);
+  const o = 6 + n; // 得分 u24 起点（ver+seed4+cap1+卡位 之后）
   const fl = b[o + 4];
   return {
     seed, lv, cap: CL(b[5], 1, 99),
@@ -1796,7 +1923,12 @@ function copyDuelScoreURL() {
   const r = duelFromRun();
   if (!r) { toast('此局无法生成成绩码', '#ff8866'); return; }
   copyText(duelScoreURL(duelScorePack(r)), ok => toast(
-    ok ? '✓ 成绩码已复制 · 回贴给对手，各自打开对方成绩码即判胜负' : '复制失败 · 成绩码 ' + duelScorePack(r),
+    // [R21-WEEKLY] 周卷成绩码 toast 对齐 [R14-PROMO] 三段式口径（码里装了什么 · 对方打开会怎样）：
+    // 种子（周种子）/词条/限定构筑/得分全部入码 → 回贴给朋友同周同卷比总分，#duelres= 对碰即判胜负
+    ok ? (G.mode === 'weekly'
+      ? '✓ 每周成绩码已复制 · 本周种子/词条/限定构筑与得分全部入码 · 回贴给朋友，同周同卷比总分即判胜负'
+      : '✓ 成绩码已复制 · 回贴给对手，各自打开对方成绩码即判胜负')
+      : '复制失败 · 成绩码 ' + duelScorePack(r),
     ok ? '#ffce9a' : '#ff6688'));
   uiClick();
 }
@@ -2135,7 +2267,7 @@ function shareAutopsy() {
 function overBtns() {
   if (!(G.state === 'over' && G.over > 0.7)) return [];
   const items = [];
-  if (G.mode === 'duel' && G.duelRun) items.push({ k: 'duelscore', l: '⚔ 成绩码 · D', c: '#ff9a3c' });
+  if ((G.mode === 'duel' || G.mode === 'weekly') && G.duelRun) items.push({ k: 'duelscore', l: G.mode === 'weekly' ? '🗓 周成绩码 · D' : '⚔ 成绩码 · D', c: '#ff9a3c' }); // [R21-WEEKLY] 周卷成绩码同钮同管线
   if (canIssueBounty()) items.push({ k: 'bounty', l: '☠ 悬赏码 · B', c: '#8affd4' });
   items.push({ k: 'share', l: '分享海报', c: '#ff7ad9' });
   items.push({ k: 'paper', l: '存海报 · V', c: '#4de3ff' });
@@ -2170,9 +2302,9 @@ function winGame() {
   G.cleared = true; G.inter = 999;
   slowmo(0.3, 1.2);
   ebullets.length = 0; mines.length = 0; marks.length = 0; G.waveQueue = [];
-  banner((G.mode === 'boss' || G.mode === 'brb') ? '全灭达成' : G.mode === 'versus' ? 'P1 获胜' : G.mode === 'ghost' ? '残影讨伐' : G.mode === 'duel' ? '对决完成' : '战役通关',
-    G.mode === 'boss' ? 'ALL BOSSES DOWN' : G.mode === 'brb' ? 'CUSTOM RUSH CLEAR · 自定义连战达成' : G.mode === 'versus' ? 'SHIP WINS · VERSUS' : G.mode === 'ghost' ? 'GHOST SLAIN · 击杀链 +' + ((G.ghost ? G.ghost.chain : 0) + 1) : G.mode === 'duel' ? 'DUEL COMPLETE · 打满 ' + (G.duelRun ? G.duelRun.cap : G.wave) + ' 波' : 'SECTOR CLEARED',
-    G.mode === 'versus' ? '#4de3ff' : G.mode === 'ghost' ? '#8affd4' : G.mode === 'duel' ? '#ff9a3c' : '#ffc233', false, 2);
+  banner((G.mode === 'boss' || G.mode === 'brb') ? '全灭达成' : G.mode === 'versus' ? 'P1 获胜' : G.mode === 'ghost' ? '残影讨伐' : G.mode === 'duel' ? '对决完成' : G.mode === 'weekly' ? '周卷通关' : '战役通关',
+    G.mode === 'boss' ? 'ALL BOSSES DOWN' : G.mode === 'brb' ? 'CUSTOM RUSH CLEAR · 自定义连战达成' : G.mode === 'versus' ? 'SHIP WINS · VERSUS' : G.mode === 'ghost' ? 'GHOST SLAIN · 击杀链 +' + ((G.ghost ? G.ghost.chain : 0) + 1) : G.mode === 'duel' ? 'DUEL COMPLETE · 打满 ' + (G.duelRun ? G.duelRun.cap : G.wave) + ' 波' : G.mode === 'weekly' ? 'WEEKLY CLEAR · 打满 ' + (G.duelRun ? G.duelRun.cap : G.wave) + ' 波' : 'SECTOR CLEARED',
+    G.mode === 'versus' ? '#4de3ff' : G.mode === 'ghost' ? '#8affd4' : G.mode === 'duel' ? '#ff9a3c' : G.mode === 'weekly' ? '#ffd24d' : '#ffc233', false, 2);
   if (G.mode === 'classic') unlock('win');
   else if (G.mode === 'boss') unlock('rush');
   if (G.mode === 'classic' || G.mode === 'boss') {
@@ -2306,6 +2438,8 @@ function killEnemy(j) {
   drops(e);
   // 死亡绽放：死亡时入队冲击波（update 中统一结算，连锁绽放走队列防递归爆栈）
   if (G.up.blast) G.blastQ.push({ x: e.x, y: e.y, lv: G.up.blast });
+  // [R21-CARDS] 引爆协议：灼烧中敌人死亡即爆炸（det 队列项走同一 blastQ 限流管线；灼烧×引爆协同在结算段放大半径）
+  if ((G.up.det || 0) > 0 && e.burnT > 0) G.blastQ.push({ x: e.x, y: e.y, lv: G.up.det, det: 1 });
   if (hasMut('vamp') && G.kills % (evo('vamp') ? 12 : 20) === 0 && G.lives < 9) {
     G.lives += 1;
     addText(player.x, player.y - 40, '虚空虹吸 · 生命+1', '#ff7ab8', 15);
@@ -2723,6 +2857,16 @@ function updEnemies(dt) {
     e.hitT = Math.max(0, e.hitT - dt);
     e.ph += dt;
     e.age += dt;
+    // [R21-CARDS] 灼烧 DoT：点燃窗内每秒 burnD 伤害 + 火星粒子（表现通道 Math.random，不碰 RSTATE）；
+    // 未持有灼烧卡的敌人无 burnT 字段（undefined > 0 = false），零开销。死亡走 killEnemy 与弹杀同管线。
+    if (e.burnT > 0) {
+      e.burnT -= dt;
+      e.hp -= e.burnD * dt;
+      if (Math.random() < dt * 8 * PF()) parts.push({ type: 0, x: e.x + R(-e.r * 0.5, e.r * 0.5), y: e.y + R(-e.r * 0.4, e.r * 0.4),
+        vx: R(-20, 20), vy: R(-56, -16), life: R(0.25, 0.5), ml: 0.5, c: '#ff9a3c', sz: R(1.5, 3), drag: 1.5 });
+      if (e.hp <= 0) { killEnemy(i); continue; }
+    }
+    if (e.cryoT > 0) e.cryoT -= dt; // [R21-CARDS] 冷凝减速窗计时
     const k = 1 - Math.exp(-3.2 * dt);
     // 擦弹专精：掠过计时结束 → 转入撤离（直线冲出屏幕，途中仍有碰撞伤害），出界即移除
     if (e.grzLeave != null && !e.flee) {
@@ -2789,6 +2933,7 @@ function updEnemies(dt) {
       if (Math.random() < dt * 20 * PF()) parts.push({ type: 0, x: e.x + R(-e.r * 0.4, e.r * 0.4), y: e.y + R(-e.r * 0.4, e.r * 0.4),
         vx: R(-24, 24), vy: R(-24, 24), life: R(0.2, 0.5), ml: 0.5, c: Math.random() < 0.5 ? '#ff9a3c' : '#ffd27a', sz: R(1.4, 2.8), drag: 2 });
     }
+    if (e.cryoT > 0) { const cf = CL(1 - 0.35 - 0.08 * ((G.up.cryo || 1) - 1), 0.35, 1); e.vx *= cf; e.vy *= cf; } // [R21-CARDS] 冷凝：积分前压速度（转向 LP 目标不变，平衡速度≈目标×系数）
     e.x += e.vx * dt; e.y += e.vy * dt;
     if (e.t === 'meteor') {
       if (e.x < -50 || e.x > W + 50 || e.y < -260 || e.y > H + 50) { enemies.splice(i, 1); continue; }
@@ -2830,11 +2975,20 @@ function updEnemies(dt) {
     let killed = false;
     for (const sh of ships()) {
       if (sh.inv <= 0 && sh.dashT <= 0 && D2(e.x, e.y, sh.x, sh.y) < (e.r + sh.r - 2) * (e.r + sh.r - 2)) {
+        const hadShield = !!G.shield; // [R21-CARDS] 反伤判定取碰撞瞬间盾态（hurtShip 会碎盾）
         hurtShip(sh);
         if (hasMut('thorn')) {
           killEnemy(i); killed = true; G.thornKills++;
           if (G.thornKills >= 25) unlock('thorn25');
           if (evo('thorn')) G.thornQ = { x: e.x, y: e.y };
+        }
+        else if (hadShield && (G.up.reflect || 0) > 0) {
+          // [R21-CARDS] 荆棘反射：护盾在场时碰撞反伤 6×等级（护盾×反伤协同 ×2）—— tank 等不死者
+          // 也吃伤害但不会被即刻击杀；碎盾换反伤，与镜面词条（无伤反杀）互斥时 thorn 优先。
+          e.hp -= 6 * G.up.reflect * (synOwned('shield', 'reflect') ? SYNERGIES[1].bonus : 1);
+          e.hitT = 0.12;
+          sparkHit(e.x, e.y, '#8aff4d');
+          if (e.hp <= 0) { killEnemy(i); killed = true; }
         }
         else if (e.t !== 'tank' && e.t !== 'minelayer' && e.t !== 'meteor') { killEnemy(i); killed = true; }
         break;
@@ -3095,6 +3249,8 @@ function updBullets(dt) {
           if (b.hits.indexOf(e.id) >= 0) continue;
           if (D2(b.x, b.y, e.x, e.y) < (e.r + b.r) * (e.r + b.r)) {
             e.hp -= b.dmg; e.hitT = 0.09; G.hits++;
+            if (G.up.burn) { e.burnT = 2.5; e.burnD = 2 * G.up.burn; } // [R21-CARDS] 灼烧弹头：刷新点燃窗
+            if (G.up.cryo) e.cryoT = 1.2; // [R21-CARDS] 冷凝弹头：刷新减速窗（updEnemies 计时衰减）
             sparkHit(b.x, b.y, b.crit ? '#ffe233' : e.c);
             if (b.crit) { addText(b.x, b.y - 10, '暴击', '#ffe233', 12); G.shake = Math.min(10, G.shake + 2); }
             sfxHit();
@@ -3360,8 +3516,9 @@ function waveLogic(dt) {
       G.inter -= dt;
       if (G.inter <= 0) {
         G.cleared = false;
-        // 种子对决：打满波次上限即对决完成（双方同卷同长度，成绩码比总分定胜负）
-        if (G.mode === 'duel' && G.duelRun && G.wave >= G.duelRun.cap) { winGame(); return; }
+        // 种子对决：打满波次上限即对决完成（双方同卷同长度，成绩码比总分定胜负）；
+        // [R21-WEEKLY] 每周挑战同律：打满 15 波 = 周卷通关（同周全员同长度）
+        if ((G.mode === 'duel' || G.mode === 'weekly') && G.duelRun && G.wave >= G.duelRun.cap) { winGame(); return; }
         if (CFG.wgate) { G.pendingWave = G.wave + 1; G.state = 'wgate'; }
         else startWave(G.wave + 1);
       }
@@ -3436,6 +3593,16 @@ function update(dt) {
       tone('sine', 720, null, 0.12, 0.08);
     }
   } else if (G.shield) G.shRe = 0;
+  // [R21-CARDS] 相位护盾：碎盾后按 14s（2 级 10s）计时回充 1 层（上限仍 1 层，与 S 拾取/镜面词条
+  // 共用 G.shield 布尔与碎盾/绘制管线；回充提示走表现通道）
+  if ((G.up.shield || 0) > 0 && !G.shield && G.state === 'playing') {
+    G.shRegen = (G.shRegen || 0) + dt;
+    if (G.shRegen >= (G.up.shield >= 2 ? 10 : 14)) {
+      G.shRegen = 0; G.shield = true;
+      addText(player.x, player.y - 26, '相位护盾 · 就绪', '#3ddfff', 12);
+      tone('sine', 720, null, 0.12, 0.08);
+    }
+  } else if (G.shield) G.shRegen = 0;
   // 荆棘领域：延迟范围爆炸
   if (G.thornQ) {
     const tq = G.thornQ;
@@ -3450,12 +3617,15 @@ function update(dt) {
     }
   }
   // 死亡绽放：敌人死亡冲击波——伤害波及周围敌人并擦除近处弹幕；连锁入队下帧续爆，每帧限流防尖峰
+  // [R21-CARDS] 引爆协议队列项（det:1）：灼烧目标死亡爆炸——半径 70+12×等级（灼烧×引爆协同 ×1.4），
+  // 伤害 4+3×等级 只伤敌人不擦弹幕（与绽放的清弹幕分工不同）；爆炸色随卡板（橙）区分。
   if (G.blastQ && G.blastQ.length) {
     let bn2 = 0;
     while (G.blastQ.length && bn2++ < 24) {
       const bq = G.blastQ.shift();
-      const rad = 46 + bq.lv * 22, bd = 1.2 + bq.lv * 1.1;
-      boom(bq.x, bq.y, '#ff5577', 14 + bq.lv * 4, 5 + bq.lv);
+      const rad = bq.det ? (70 + bq.lv * 12) * (synOwned('burn', 'det') ? SYNERGIES[0].bonus : 1) : 46 + bq.lv * 22;
+      const bd = bq.det ? 4 + bq.lv * 3 : 1.2 + bq.lv * 1.1;
+      boom(bq.x, bq.y, bq.det ? '#ff9a3c' : '#ff5577', 14 + bq.lv * 4, 5 + bq.lv);
       gridPush(bq.x, bq.y, rad * 2.2, 460);
       for (let i = enemies.length - 1; i >= 0; i--) {
         const e2 = enemies[i];
@@ -3639,6 +3809,13 @@ function drawUpgradeIcon(k) {
   else if (k === 'grazef') { ctx.setLineDash([4, 5]); ctx.beginPath(); ctx.arc(0, 0, 12, 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.beginPath(); ctx.arc(0, 0, 4, 0, TAU); ctx.fill(); }
   else if (k === 'blast') { poly(0, 0, 13, 8, -Math.PI / 2); ctx.stroke(); ctx.globalAlpha = 0.35; poly(0, 0, 7, 8, -Math.PI / 2); ctx.fill(); ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(0, 0, 2.5, 0, TAU); ctx.fill(); }
   else if (k === 'revive') { ctx.beginPath(); ctx.arc(0, 0, 11, 0.5, Math.PI * 1.7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(11, -6); ctx.lineTo(14, 3); ctx.lineTo(4, 0); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.arc(0, 0, 3.5, 0, TAU); ctx.fill(); }
+  // [R21-CARDS] 新增 6 卡图标（升级三选一卡面）
+  else if (k === 'burn') { ctx.beginPath(); ctx.moveTo(0, -13); ctx.quadraticCurveTo(10, -3, 6, 8); ctx.quadraticCurveTo(0, 14, -6, 8); ctx.quadraticCurveTo(-10, -3, 0, -13); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 4, 3, 0, TAU); ctx.fill(); }
+  else if (k === 'det') { poly(0, 0, 13, 8, 0); ctx.stroke(); ctx.globalAlpha = 0.35; poly(0, 0, 7, 8, 0); ctx.fill(); ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(0, 0, 2.5, 0, TAU); ctx.fill(); }
+  else if (k === 'shield') { ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(11, -7); ctx.lineTo(11, 3); ctx.lineTo(0, 13); ctx.lineTo(-11, 3); ctx.lineTo(-11, -7); ctx.closePath(); ctx.stroke(); ctx.beginPath(); ctx.arc(0, -1, 4, 0, TAU); ctx.fill(); }
+  else if (k === 'reflect') { ctx.beginPath(); ctx.arc(0, 0, 12, 0, TAU); ctx.stroke(); for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + TAU / 8; ctx.beginPath(); ctx.moveTo(Math.cos(an) * 5, Math.sin(an) * 5); ctx.lineTo(Math.cos(an) * 14, Math.sin(an) * 14); ctx.stroke(); ctx.beginPath(); ctx.moveTo(Math.cos(an + 0.3) * 10, Math.sin(an + 0.3) * 10); ctx.lineTo(Math.cos(an) * 14, Math.sin(an) * 14); ctx.lineTo(Math.cos(an - 0.3) * 10, Math.sin(an - 0.3) * 10); ctx.closePath(); ctx.fill(); } }
+  else if (k === 'cryo') { for (let i = 0; i < 3; i++) { const an = i * TAU / 6; ctx.beginPath(); ctx.moveTo(Math.cos(an) * -13, Math.sin(an) * -13); ctx.lineTo(Math.cos(an) * 13, Math.sin(an) * 13); ctx.stroke(); } ctx.beginPath(); ctx.arc(0, 0, 3, 0, TAU); ctx.fill(); }
+  else if (k === 'rewind') { ctx.beginPath(); ctx.arc(0, 0, 11, 0.5, Math.PI * 1.7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-11, -6); ctx.lineTo(-14, 3); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.moveTo(11, -6); ctx.lineTo(8, -9); ctx.lineTo(14, -7); ctx.closePath(); ctx.fill(); }
 }
 
 /* ================= draw: world ================= */
@@ -4768,6 +4945,7 @@ function overTitle() {
     : G.mode === 'versus' ? ['P1 获胜', 'S H I P   W I N S']
     : G.mode === 'ghost' ? ['残影讨伐', 'G H O S T   S L A I N']
     : G.mode === 'duel' ? ['对决完成', 'D U E L   C O M P L E T E']
+    : G.mode === 'weekly' ? ['周卷通关', 'W E E K L Y   C L E A R']
     : ['虚空肃清', 'S E C T O R   C L E A R E D'];
 }
 function drawOverlay() {
@@ -4833,7 +5011,10 @@ function drawOverlay() {
     }
     const tmode = MODES.find(m => m.k === G.tSel) || MODES[0];
     if (G.tStage === 'mode') {
-      txt('—— 选择模式 · SELECT MODE · 1-7 · B 构建器 ——', cx, H * 0.435, 11, 'rgba(140,180,230,.6)', 'center', 600);
+      // [R21-WEEKLY] 8 模式网格占满 2×4：新手引导从网格空槽位改为页眉文案（几何零风险），
+      // 打完一局（recordScore 落档）恢复常规页眉
+      txt(G.firstRun ? '—— 选择模式 · SELECT MODE · 新手推荐「1 · 经典战役」 ——'
+        : '—— 选择模式 · SELECT MODE · 1-8 · B 构建器 ——', cx, H * 0.435, 11, 'rgba(140,180,230,.6)', 'center', 600);
     } else if (G.tStage === 'ach') {
       // [FIX-COS6] 矮视口：页眉上移并给网格让位，避免标题/副标题压住第一行卡片
       const aC = H < 560;
@@ -4892,7 +5073,7 @@ function drawOverlay() {
       ctx.shadowBlur = 0;
       const cl = [
         ['NEON VOID · 霓虹虚空', 22, '#eaf6ff', 800],
-        ['v1.5.9 · 单文件 · 零依赖 · ~350KB', 12, 'rgba(170,200,235,.8)', 600],
+        ['v1.6.0 · 单文件 · 零依赖 · ~360KB', 12, 'rgba(170,200,235,.8)', 600],
         ['v1.0.2 修复：无尽模式高波次白屏 · 超频射控失效 · 屏幕外残敌卡波', 11, 'rgba(120,230,190,.85)', 600],
         ['v1.0.3 平衡：高波次难度曲线（数量↑ / 血量封顶）· 帧循环微调', 11, 'rgba(120,230,190,.85)', 600],
         ['v1.1.0 扩充：奇点之瞳降临 · 双螺旋/镜面折返弹幕 · 超导闪现/虚空结晶/擦弹领域', 11, 'rgba(120,230,190,.85)', 600],
@@ -4909,13 +5090,14 @@ function drawOverlay() {
         ['v1.5.7 特效与进程：背景深度动画三档降级 · BOSS 分帧爆散 · 残影数据流 · 扫描线转场 · toast 避让与升级卡排矮横屏收编', 11, 'rgba(120,230,190,.85)', 600],
         ['v1.5.8 记忆闭环：恢复被第 18 轮误回退的 v1.5.6 全部成果（幻影 BOSS 守卫/擦弹火花音调/里程碑光晕/演出窗缓冲/失焦抬手）· 失焦漏 keyup 清键 · 关于页纯触屏入口 · 极矮屏升级卡排让位 toast · BOSS 态 toast 让位 ⏱ · 升级屏成就弹窗/经验条避让卡排', 11, 'rgba(120,230,190,.85)', 600],
         ['v1.5.9 记忆科学二期：BGM/SE 双滑条（0-10 档 · 旧档 mute/sfx/mus 自动迁移）· 屏幕震动关/弱/强三档 · 结算击杀镜头开关 · 摇杆死区/灵敏度三档 · 胜局结算头延迟入场（横幅叠印清零）· 升级态 toast 三档剖面（844×390/844×320/1280×720）终验通过', 11, 'rgba(120,230,190,.85)', 600],
+        ['v1.6.0 考试模式与词库扩充：每周挑战（ISO 周固定种子+限定构筑 · 周榜 · 周成绩码）· 构筑卡 14→20（灼烧/引爆/护盾/反伤/冷凝/回溯 + 3 组协同标签）· 抽卡权重轮盘 · 悬赏码 v4/对决码 v2（旧码兼容）· 色盲采样 flake 根治 · 荣誉行横幅让位收口 · 844×320 滑条胶囊钳进行距', 11, 'rgba(120,230,190,.85)', 600],
         ['', 10, '', 400],
         ['设计 · 代码 · 美术 · 音乐', 14, '#dfeeff', 700],
         ['全部由 AI 通过 VIBECODING 创作', 14, '#ff7ad9', 700],
         ['', 10, '', 400],
         ['Canvas 2D · WebAudio 实时合成音源', 12, 'rgba(170,200,235,.8)', 500],
-        ['10 形态 · 1320 词条组合 · 6 BOSS · 36 成就 · 14 构筑卡', 12, 'rgba(170,200,235,.8)', 500],
-        ['经典 · 无尽 · BOSS 连战 · 混沌 · 每日 · 对抗 · 擦弹 · 残影悬赏 · 自定义连战 · 种子对决', 12, 'rgba(170,200,235,.8)', 500],
+        ['11 形态 · 1320 词条组合 · 6 BOSS · 36 成就 · 20 构筑卡 · 3 组协同', 12, 'rgba(170,200,235,.8)', 500],
+        ['经典 · 无尽 · BOSS 连战 · 混沌 · 每日 · 每周 · 对抗 · 擦弹 · 残影悬赏 · 自定义连战 · 种子对决', 12, 'rgba(170,200,235,.8)', 500],
         ['分享四码：#bounty= 残影悬赏 · #rush= 自定义连战 · #duel= 种子对决 · #duelres= 对决成绩', 12, 'rgba(170,200,235,.8)', 500],
         ['', 10, '', 400],
         ['感谢游玩 · KEEP VIBING', 16, '#3dff9e', 800]
@@ -4959,7 +5141,7 @@ function drawOverlay() {
         const cnt = {};
         for (const p of ghostDeck(gh)) cnt[p] = (cnt[p] || 0) + 1;
         txt('出招表: ' + Object.keys(cnt).map(p => PATN[p] + '×' + cnt[p]).join(' · '), cx, H * 0.425 + 54, 11, '#c1ffe6', 'center', 700, true);
-        const gc = W >= 760 ? 6 : (H < 460 ? 5 : 3); // 14 张卡：宽屏 6×3 · 窄屏 3×5 · 矮窄屏 5×3（避免 5 行压住底部按钮）
+        const gc = W >= 760 ? 7 : (H < 460 ? 5 : 3); // [R21-CARDS] 20 张卡：宽屏 7×3（6 列会到 4 行压按钮带）· 窄屏 3×5 · 矮窄屏 5×4
         const chw = Math.min(196, (W - 56) / gc - 6), chh = 27, cg = 4;
         const gx0 = W / 2 - (chw * gc + cg * (gc - 1)) / 2, gy0 = H * 0.425 + 64;
         GHOST_MAP.forEach((pat, i) => {
@@ -5017,36 +5199,49 @@ function drawOverlay() {
       const cardN = UPGRADES.length;
       const lvSum = d.lv ? d.lv.reduce((a, b) => a + (b || 0), 0) : 0;
       // [FIX-DUEL1] builder 网格顶 150→176：波次上限标签（+147）与波次档按钮（底 +130）之间留出
-      // ≥10px 呼吸间距（旧版标签 +138 字身上缘距按钮底仅 ~2px，且与初始构筑标题 +140 整行叠印），
-      // 网格/对决史随之让位，对决史按动作按钮带钳制条数（极矮视口少画不越界）
-      const gy0 = H * 0.055 + (inv ? 86 : 176); // 构筑网格顶（builder 上方多两行按钮）
+      // ≥10px 呼吸间距（旧版标签 +138 字身上缘距按钮下缘仅 ~2px，且与初始构筑标题 +140 整行叠印），
+      // 网格/对决史随之让位，对决史按动作按钮带钳制条数（极矮视口少画不越界）。
+      // [T73-COMPACT] 极矮+窄画布（桌面信箱式）紧凑头部：去副标题/换种子两行提示（种子按钮自解释）、
+      // SEED 15→13px 上收（+22）、双按钮带 h22 上收（+36/+68）、波次上限标签 +102、网格顶 gy0=+130
+      // （见 titleBtns 同名注释）——3 行网格底 228.9 仍让出按钮带 16.9px；宽画布/常规档逐像素不变。
+      const compact = !inv && H < 360 && W < 760;
+      const gy0 = H * 0.055 + (inv ? 86 : compact ? 130 : 176); // 构筑网格顶（紧凑档 -46）
       ctx.shadowColor = '#ff9a3c'; ctx.shadowBlur = 16;
       txt('—— 种子对决 · SEED DUEL ——', cx, H * 0.055, 14, '#ff9a3c', 'center', 800);
       ctx.shadowBlur = 0;
-      txt(inv ? '⚡ 已从对决链接载入 · 同码同卷同词条同随机流（升级三选一同池，序列随对局节奏） · 出击即开卷'
+      if (!compact) txt(inv ? '⚡ 已从对决链接载入 · 同码同卷同词条同随机流（升级三选一同池，序列随对局节奏） · 出击即开卷'
              : '生成你的对决码：seed/初始构筑/波次上限全部入码 · 成绩码回贴给对手定胜负',
         cx, H * 0.055 + 20, 11, 'rgba(255,200,150,.8)', 'center', 500);
-      txt('SEED ' + duelSeedText(d.seed), cx, H * 0.055 + 46, 15, '#ffe9c2', 'center', 800, true);
-      txt(inv ? '固定种子 · 全员同卷 · 波次上限 ' + d.cap + ' 波 · 打满即对决完成'
+      txt('SEED ' + duelSeedText(d.seed), cx, H * 0.055 + (compact ? 22 : 46), compact ? 13 : 15, '#ffe9c2', 'center', 800, true);
+      if (!compact) txt(inv ? '固定种子 · 全员同卷 · 波次上限 ' + d.cap + ' 波 · 打满即对决完成'
              : '换种子：🎲 随机 / 📅 今日日期（与每日挑战同款播种）', cx, H * 0.055 + 64, 10.5, 'rgba(200,220,250,.55)', 'center', 500);
-      if (!inv) txt('波次上限（打满即对决完成）', cx, H * 0.055 + 147, 10.5, 'rgba(255,220,180,.7)', 'center', 600);
+      if (!inv) txt('波次上限（打满即对决完成）', cx, H * 0.055 + (compact ? 102 : 147), 10.5, 'rgba(255,220,180,.7)', 'center', 600);
       txt((inv ? '对手的初始构筑' : '初始构筑（点击卡片循环等级 0→max→0）') + ' · 共 ' + lvSum + ' 级',
         cx, gy0 - 10, 11, '#cfe8ff', 'center', 700, true);
       // 对决史（本机最近 3 条；loadDuels 在进页/入档时刷新，渲染帧只读内存）
       if (G.duels.length) {
-        const hy = gy0 + Math.ceil(cardN / 7) * 31 + 10;
-        txt('── 对决史 · DUEL LOG ──', cx, hy, 10.5, 'rgba(255,180,120,.6)', 'center', 600);
-        // [FIX-DUEL1] 行距 15→13 + 按动作按钮带上缘钳制条数：网格下移 26px 后极矮视口
-        // 3 条放不下时少画 1 条，行块绝不压按钮带
-        const dnFit = Math.max(0, Math.floor((Math.min(H - 56 - SAFE.b, H * 0.80) - 8 - (hy + 15)) / 13) + 1);
-        const dn3 = Math.min(3, G.duels.length, dnFit);
-        for (let li = 0; li < dn3; li++) {
-          const r3 = G.duels[li];
-          const verdict = r3.res === 'w' ? '胜' : r3.res === 'l' ? '负' : r3.res === 't' ? '平' : '待对手成绩码';
-          const mine = r3.me ? pad(r3.me.s, 7) : '—还没开卷';
-          const theirs = r3.opp ? pad(r3.opp.s, 7) : '—待对手';
-          txt(duelSeedText(r3.seed) + ' · ' + r3.cap + ' 波 · 我 ' + mine + ' vs 对手 ' + theirs + ' · ' + verdict,
-            cx, hy + 15 + li * 13, 10.5, r3.res === 'w' ? '#3dff9e' : r3.res === 'l' ? '#ff6688' : 'rgba(220,200,180,.75)', 'center', 600, true);
+        // [T73-COMPACT] 行头跟随实际网格列数/行高（与 titleBtns 同式）：旧硬编码 /7×31 在 10 列×2 行
+        // 变体下把对决史标题算到网格底下方 41px（压进动作按钮带），7 列紧凑档同判；
+        // 行头自身也设让位门（字身下缘 ≤ 带顶-4）：紧凑档网格底距带仅 4.4px、无行头空间 → 整块不画
+        // （行条数钳制 [FIX-DUEL1] 原则延伸到行头），844×390 常规档（hy≈300 ≤ 312-10）不受影响
+        const gc2 = H < 360 ? (W >= 760 ? 10 : 7) : 7;
+        const chh2 = H < 360 && W < 760 ? 26 : 27;
+        const hy = gy0 + Math.ceil(cardN / gc2) * (chh2 + 4) + 10;
+        const bandTop2 = Math.min(H - 56 - SAFE.b, H * 0.80);
+        if (hy <= bandTop2 - 10) {
+          txt('── 对决史 · DUEL LOG ──', cx, hy, 10.5, 'rgba(255,180,120,.6)', 'center', 600);
+          // [FIX-DUEL1] 行距 15→13 + 按动作按钮带上缘钳制条数：网格下移 26px 后极矮视口
+          // 3 条放不下时少画 1 条，行块绝不压按钮带
+          const dnFit = Math.max(0, Math.floor((bandTop2 - 8 - (hy + 15)) / 13) + 1);
+          const dn3 = Math.min(3, G.duels.length, dnFit);
+          for (let li = 0; li < dn3; li++) {
+            const r3 = G.duels[li];
+            const verdict = r3.res === 'w' ? '胜' : r3.res === 'l' ? '负' : r3.res === 't' ? '平' : '待对手成绩码';
+            const mine = r3.me ? pad(r3.me.s, 7) : '—还没开卷';
+            const theirs = r3.opp ? pad(r3.opp.s, 7) : '—待对手';
+            txt(duelSeedText(r3.seed) + ' · ' + r3.cap + ' 波 · 我 ' + mine + ' vs 对手 ' + theirs + ' · ' + verdict,
+              cx, hy + 15 + li * 13, 10.5, r3.res === 'w' ? '#3dff9e' : r3.res === 'l' ? '#ff6688' : 'rgba(220,200,180,.75)', 'center', 600, true);
+          }
         }
       }
       if (G.duelShareMsg) txt(G.duelShareMsg, cx, H * 0.72, 11.5, '#8affd4', 'center', 700);
@@ -5204,7 +5399,7 @@ function drawOverlay() {
       for (let li = 0; li < ln2; li++) {
         const r2 = G.lb[li];
         // [DAILY2] 每日挑战行追加 DAILY 形态标注（得分×2，不与其他形态直接比较）
-        txt((li + 1) + '  ' + (r2.r ? '[' + r2.r + '] ' : '') + pad(r2.s, 7) + '  ' + MODE_TAG[r2.m] + (r2.m === 'daily' ? '·DAILY' : r2.m === 'duel' ? '·DUEL' : '') + (r2.m === 'versus' ? ' · 命中 ' + r2.w : ' · W' + r2.w) + (r2.c ? ' · 双人' : ''),
+          txt((li + 1) + '  ' + (r2.r ? '[' + r2.r + '] ' : '') + pad(r2.s, 7) + '  ' + MODE_TAG[r2.m] + (r2.m === 'daily' ? '·DAILY' : r2.m === 'duel' ? '·DUEL' : r2.m === 'weekly' ? '·WEEKLY' : '') + (r2.m === 'versus' ? ' · 命中 ' + r2.w : ' · W' + r2.w) + (r2.c ? ' · 双人' : ''),
           cx, H * 0.80 + 19 + li * 16, 11.5, li === 0 ? '#ffc233' : 'rgba(190,215,240,.8)', 'center', 600, true);
       }
       }
@@ -5213,7 +5408,7 @@ function drawOverlay() {
     // 页脚基线在 H-14 直接从按钮下穿过 → 这些自绘子页一律让位不画页脚（各自已有返回按钮/页内提示）
     if (G.tStage !== 'brb' && G.tStage !== 'ach' && G.tStage !== 'set' && G.tStage !== 'guide' &&
         G.tStage !== 'credits' && G.tStage !== 'ghost' && G.tStage !== 'duel' && G.tStage !== 'duelres') {
-      txt('P 暂停 · M 静音 · A 成就 · G 指南 · S 设置 · C 关于 · B 构建器 · NEON VOID v1.5.9', cx, H - 14, 10, 'rgba(140,170,210,.4)', 'center', 500, true);
+      txt('P 暂停 · M 静音 · A 成就 · G 指南 · S 设置 · C 关于 · B 构建器 · NEON VOID v1.6.0', cx, H - 14, 10, 'rgba(140,170,210,.4)', 'center', 500, true);
     }
   } else if (G.state === 'levelup') {
     ctx.fillStyle = 'rgba(3,5,16,.8)';
@@ -5259,6 +5454,11 @@ function drawOverlay() {
         wrapTxt(c.u.d, c.x + c.w / 2, c.y + (cc ? 116 : 148), c.w - 20, cc ? 11 : 12, 'rgba(190,215,240,.9)');
         const lv = G.up[c.u.k] || 0;
         txt(lv > 0 ? '已有 ×' + lv : '新获得!', c.x + c.w / 2, c.y + c.h - (cc ? 14 : 22), cc ? 10.5 : 11, lv > 0 ? '#9fb8d8' : c.u.c, 'center', 700);
+        // [R21-SYN] 协同标签：本卡与已持有卡成对时亮出组合加成（SYNERGIES 表驱动，压等级行上方）
+        const syn2 = SYNERGIES.find(s3 => s3.a === c.u.k || s3.b === c.u.k);
+        if (syn2 && (G.up[syn2.a === c.u.k ? syn2.b : syn2.a] || 0) > 0) {
+          txt('⇄ ' + syn2.d, c.x + c.w / 2, c.y + c.h - (cc ? 27 : 37), 9.5, '#ffe233', 'center', 700, true);
+        }
         txt(String(i + 1), c.x + 14, c.y + (cc ? 12 : 15), 12, 'rgba(255,255,255,.45)', 'left', 800, true);
       } else {
         ctx.fillStyle = c.u.c;
@@ -5436,9 +5636,26 @@ function drawOverlay() {
         txt('本机今日最佳 ' + pad(tb, 7) + (stk > 0 ? ' · 连续挑战 ' + stk + ' 天' : ''), cx, dy3, 11.5, 'rgba(150,230,200,.8)', 'center', 600, true);
         spBottom = dy3 + 6;
       }
+    } else if (G.mode === 'weekly' && G.wkRank > 0) {
+      // [R21-WEEKLY] 周榜本地荣誉行：本周排行 N + 本机周最佳（dstat.week.rows[0]），与每日排行行同位链
+      const wy2 = Math.max(H * 0.378, spBottom + 9);
+      const wbest = G.dstat && G.dstat.week && G.dstat.week.rows.length ? G.dstat.week.rows[0].s : Math.floor(G.score);
+      if (whd > 0) { // [R21-WONHD2] 与荣誉行同律：胜局横幅存活期不画，自灭后随头部淡入补位
+        ctx.globalAlpha = fa * whd;
+        txt('本周排行 · WEEKLY RANK #' + G.wkRank + ' · 本机周最佳 ' + pad(wbest, 7), cx, wy2, 12, 'rgba(255,210,120,.9)', 'center', 700, true);
+        ctx.globalAlpha = fa;
+      }
+      spBottom = wy2 + 6;
     } else if (G.lbRank > 0) {
       const ly2 = Math.max(H * 0.378, spBottom + 9);
-      txt('荣誉榜第 ' + G.lbRank + ' 名 · HALL OF FAME #' + G.lbRank, cx, ly2, 12, 'rgba(255,220,140,.85)', 'center', 700, true);
+      // [R21-WONHD2] 荣誉行纳入 [R20-WONHD] whd 门：胜局横幅存活期「荣誉榜第 N 名」（H*0.378≈147）
+      // 与横幅副题（H*0.3+34≈151，13px 字身）844×390 实测叠印（pre-existing）——横幅期整行不画，
+      // 横幅自灭（t≈2.3s）后随头部 0.4s 淡入补位；行位照常入链（下方战绩行布局不受影响，同律）。
+      if (whd > 0) {
+        ctx.globalAlpha = fa * whd;
+        txt('荣誉榜第 ' + G.lbRank + ' 名 · HALL OF FAME #' + G.lbRank, cx, ly2, 12, 'rgba(255,220,140,.85)', 'center', 700, true);
+        ctx.globalAlpha = fa;
+      }
       spBottom = ly2 + 6;
     }
     // [SHADOW1] 召唤昨日之影的对局：结算对比「今日得分 vs 昨日得分」
@@ -5525,6 +5742,12 @@ function drawOverlay() {
       const p3 = 0.5 + 0.5 * Math.sin(G.time * 4);
       txt('⚔ 成绩码已就绪 · 按 D 复制回贴给对手 · 双方各开对方成绩码即判胜负', cx, hintY, 13,
         'rgba(255,206,154,' + (0.65 + 0.35 * p3) + ')', 'center', 700, true);
+      hintDrawn = true;
+    } else if (stackFits && G.mode === 'weekly' && G.duelRun) {
+      // [R21-WEEKLY] 周卷成绩码提示（同 D 复制管线，码内 seed=周种子 → 对手 #duelres= 对碰即判胜负）
+      const p3 = 0.5 + 0.5 * Math.sin(G.time * 4);
+      txt('🗓 每周成绩码已就绪 · 按 D 复制回贴给朋友 · 同周同卷比总分，#duelres= 对碰判胜负', cx, hintY, 13,
+        'rgba(255,220,140,' + (0.65 + 0.35 * p3) + ')', 'center', 700, true);
       hintDrawn = true;
     } else if (stackFits && canIssueBounty()) {
       txt('☠ 按 B 生成残影悬赏码 · 把这局构筑变成别人必须面对的 BOSS', cx, hintY, 12, 'rgba(138,255,212,.75)', 'center', 600, true);
@@ -5840,7 +6063,7 @@ function playersHintY() { // P1/P2 提示块首行 y（渲染侧与榜块让位�
 }
 function titleBtns() {
   if (G.tStage === 'ghost') {
-    const gRows = Math.ceil(GHOST_MAP.length / (W >= 760 ? 6 : (H < 460 ? 5 : 3)));
+    const gRows = Math.ceil(GHOST_MAP.length / (W >= 760 ? 7 : (H < 460 ? 5 : 3))); // [R21-CARDS] 与渲染侧 gc 同源（6→7 列防 20 卡第 4 行压按钮带）
     // [FIX-MOB3] 手机横屏上 H-44 会让按钮底边贴死屏幕下缘/手势条 → 抬到 H-56 并再让出底部安全区
     const bw = Math.min(240, (W - 70) / 2), bh = 44, y = Math.min(H - 56 - SAFE.b, H * 0.425 + 64 + gRows * 31 + 10);
     return [
@@ -5856,8 +6079,12 @@ function titleBtns() {
       CFGS.forEach((r) => {
         const ry = sg.y0 + CFGS.indexOf(r) * sg.pitch;
         // [R20-SLIDER] 滑条行：整条轨道是一个按钮（cfgs:<k>），值由命中的 x 换算（titleAct px 入参）
+        // [R21-SLIDE2] 胶囊高钳进行距（≤floor(pitch)，上限仍 18）：旧版恒 18px，crowd 档 844×320
+        // 行距 fuse 压到 14 时胶囊下缘压住下一行选项胶囊顶边 ~4px（18-14）。钳到行距后行盒相接不
+        // 交叠；844×390（pitch≈17.3）→ 17、桌面（pitch 40）→ 18 不变。44px 命中走 touchRect 外扩
+        // （与视觉矩形解耦），手柄/填充按 tb.h 等比缩放，字形（12.5px 标签左半 / 11.5px 档位右端）零碰撞。
         if (r.sl) {
-          out2.push({ x: sliderX(), y: ry, w: sliderW(), h: Math.max(sg.h, 18), sl: r.k, act: 'cfgs:' + r.k, l: String(CFG[r.k]) });
+          out2.push({ x: sliderX(), y: ry, w: sliderW(), h: Math.max(sg.h, Math.min(18, Math.floor(sg.pitch))), sl: r.k, act: 'cfgs:' + r.k, l: String(CFG[r.k]) });
           return;
         }
         r.o.forEach((on, oi) => {
@@ -5912,30 +6139,41 @@ function titleBtns() {
     return out2;
   }
   if (G.tStage === 'duel') {
-    // 种子对决：seed 行 + 波次上限行 + 14 卡初始构筑网格（确认页只读）+ 底部动作
+    // 种子对决：seed 行 + 波次上限行 + 20 卡初始构筑网格（确认页只读）+ 底部动作
     const inv = !!(G.duelInv && G.duel);
     const d = G.duel || { seed: 0, lv: [], cap: 10 };
     const out2 = [];
+    // [T73-COMPACT] 极矮视口双布局：画布宽（W≥760：移动全幅 844×320）→ 10 列×2 行网格底让出按钮带
+    // （[R21-CARDS] 原案）；画布窄（桌面信箱式：844×320 窗口按 min(96vw,153.6vh) 画布实为 491.5×307.2，
+    // t73 实测）→ 10 列会缩到 ~37.6px < 60px 的 4 字卡名 → 名字溢出相邻格叠打不可读 → 改 7 列×3 行 +
+    // 头部紧凑化（去副标题/换种子两行提示 · SEED 13px · 双按钮带 h22 上收 · 波次上限标签 +102 ·
+    // 网格顶 gy0=0.055H+130）：网格底 146.9+86=232.9 ≤ 带顶 245.8-4，垂直预算实测 8.9px。
+    const compact = !inv && H < 360 && W < 760;
     if (!inv) {
       const sw = Math.min(150, (W - 80) / 2 - 8);
-      out2.push({ x: W / 2 - sw - 6, y: H * 0.055 + 76, w: sw, h: 24, act: 'dseed:r', l: '🎲 随机种子', c: '#ff9a3c', f: 11 });
-      out2.push({ x: W / 2 + 6, y: H * 0.055 + 76, w: sw, h: 24, act: 'dseed:t', l: '📅 今日日期', c: '#3dff9e', f: 11 });
+      out2.push({ x: W / 2 - sw - 6, y: H * 0.055 + (compact ? 36 : 76), w: sw, h: compact ? 22 : 24, act: 'dseed:r', l: '🎲 随机种子', c: '#ff9a3c', f: 11 });
+      out2.push({ x: W / 2 + 6, y: H * 0.055 + (compact ? 36 : 76), w: sw, h: compact ? 22 : 24, act: 'dseed:t', l: '📅 今日日期', c: '#3dff9e', f: 11 });
       const cw = Math.min(84, (W - 120) / DUEL_CAPS.length - 6);
       const cx0 = W / 2 - (DUEL_CAPS.length * cw + (DUEL_CAPS.length - 1) * 8) / 2;
       DUEL_CAPS.forEach((c2, i) => {
-        out2.push({ x: cx0 + i * (cw + 8), y: H * 0.055 + 106, w: cw, h: 24, act: 'dcap:' + c2,
+        out2.push({ x: cx0 + i * (cw + 8), y: H * 0.055 + (compact ? 68 : 106), w: cw, h: compact ? 22 : 24, act: 'dcap:' + c2,
           l: c2 + ' 波', c: d.cap === c2 ? '#ffc233' : '#5a7090', f: 11.5 });
       });
     }
-    const gc = 7;
-    const chw = Math.min(112, (W - 56) / gc - 6), chh = 27, cg = 4;
-    const gy0 = H * 0.055 + (inv ? 86 : 176); // [FIX-DUEL1] 与渲染侧同一网格顶（标签让位 +26）
+    // [R21-CARDS] 构筑网格 14→20 卡：7 列 ×3 行在 844×320 档网格底（282.6）压动作按钮带顶（256）
+    // → 极矮横屏切 10 列 ×2 行（画布宽 W≥760 时，网格底 251.6，让出 4px）；桌面信箱式窄画布
+    // （W<760）10 列格宽 < 卡名宽 → [T73-COMPACT] 回落 7 列 ×3 行走头部紧凑化（见上）；
+    // 常规档维持 7 列（844×390 3 行网格底 286 < 带顶 312，桌面间距更宽）。
+    const gc = H < 360 ? (W >= 760 ? 10 : 7) : 7;
+    const chw = Math.min(112, (W - 56) / gc - 6), chh = H < 360 && W < 760 ? 26 : 27, cg = 4;
+    const gy0 = H * 0.055 + (inv ? 86 : compact ? 130 : 176); // [FIX-DUEL1] 与渲染侧同一网格顶（紧凑档 -46）
     const gx0 = W / 2 - (chw * gc + cg * (gc - 1)) / 2;
     UPGRADES.forEach((u, i) => {
       const lv = (d.lv && d.lv[i]) || 0;
       out2.push({ x: gx0 + (i % gc) * (chw + cg), y: gy0 + Math.floor(i / gc) * (chh + cg), w: chw, h: chh,
         act: inv ? '' : 'dcard:' + i, l: u.n, s: lv > 0 ? 'Lv ' + lv : '未选',
-        c: lv > 0 ? u.c : '#5a7090', f: 11 });
+        c: lv > 0 ? u.c : '#5a7090', f: 11,
+        f2: Math.min(15, Math.floor((chw - 8) / 4)) }); // [T73] 卡名按格宽缩字号（4 字名 ≤ 格宽-8：106.6 格→15 · 72.8 格→15 · 56.2 格→12）
     });
     const aw = Math.min(190, (W - 90) / 3 - 8), ay = Math.min(H - 56 - SAFE.b, H * 0.80), ah = 42;
     ['dgo|⚔ 出击 · Enter|#ff9a3c', 'dshare|⧉ 复制对决链接|#38c8ff', 'back|ESC · 返回|#7d95b8'].forEach((spec, i) => {
@@ -5952,7 +6190,7 @@ function titleBtns() {
     ];
   }
   if (G.tStage === 'mode') {
-    // 7 个模式 = 2 列 × 4 行；矮视口（横屏手机）自适应压缩行高，保证按钮组不越出屏底
+    // [R21-WEEKLY] 8 个模式 = 2 列 × 4 行（网格占满）；矮视口（横屏手机）自适应压缩行高，保证按钮组不越出屏底
     const bw = Math.min(300, (W - 56) / 2 - 4);
     const rows = Math.ceil(MODES.length / 2);
     let bh = 48, gap = 8;
@@ -5981,12 +6219,8 @@ function titleBtns() {
       return { x: W / 2 + (col ? 5 : -bw - 5), y: y0 + row * (bh + gap), w: bw, h: bh,
         act: 'mode:' + m.k, l: m.key + ' · ' + m.n, s: m.d, c: m.c, g: gg[0], gc: gg[1], sel: G.tSel === m.k };
     });
-    // [ELEG8-IA] 首次启动引导：第 8 个网格槽（右列第 4 行）平时空置 → 新档在这里放一条
-    // 「推荐从经典战役开始」提示（可点击直达），完成任意一局（recordScore 落档）后不再出现
-    if (G.firstRun) {
-      modeBtns.push({ x: W / 2 + 5, y: y0 + 3 * (bh + gap), w: bw, h: bh, act: 'mode:classic',
-        l: '👉 新手从这里开始', s: '推荐先玩「1 · 经典战役」· 打完一局后本提示消失', c: COL.cyan, f2: 14, fs: 9.5, hint: true });
-    }
+    // [ELEG8-IA] 首次启动引导：原第 8 个网格槽提示随 [R21-WEEKLY] 8 模式占满网格而移入页眉文案
+    //（见渲染侧 mode 页眉的 G.firstRun 分支），不再占用网格槽位
     return chips.concat(modeBtns);
   }
   const bw = Math.min(170, (W - 80) / 2), bh = 42, y = H * 0.525;
@@ -6210,7 +6444,7 @@ function handleKey(code) {
     uiClick();
     return;
   }
-  if (code === 'KeyD' && G.state === 'over' && G.over > 0.7 && G.mode === 'duel' && G.duelRun) { copyDuelScoreURL(); return; }
+  if (code === 'KeyD' && G.state === 'over' && G.over > 0.7 && (G.mode === 'duel' || G.mode === 'weekly') && G.duelRun) { copyDuelScoreURL(); return; } // [R21-WEEKLY] 周卷成绩码同 D 复制管线
   if (code === 'KeyB' && G.state === 'over' && G.over > 0.7) { copyBountyURL(); return; }
   if (code === 'KeyV' && G.state === 'over' && G.over > 0.7) { downloadAutopsy(); uiClick(); return; }
   if (G.state === 'title') {
@@ -6257,6 +6491,7 @@ function handleKey(code) {
       if (code === 'Digit5') { titleAct('mode:daily'); return; }
       if (code === 'Digit6') { titleAct('mode:versus'); return; }
       if (code === 'Digit7') { titleAct('mode:graze'); return; }
+      if (code === 'Digit8') { titleAct('mode:weekly'); return; } // [R21-WEEKLY] 每周挑战键盘入口
       if (code === 'KeyB') { titleAct('brb'); return; }
       if (code === 'KeyA') { titleAct('ach'); return; }
       if (code === 'KeyG') { titleAct('guide'); return; }
@@ -6645,7 +6880,11 @@ window.NV_SNAP = () => ({
   gzRaw: Math.round((player.gz || 0) * 100) / 100,
   deadT: G.deadT > 0 ? Math.round(G.deadT * 1000) / 1000 : 0,
   boss: G.boss ? [G.boss.ki, G.boss.st, G.boss.hp, G.boss.maxhp, Math.round(G.boss.x), Math.round(G.boss.y), Math.round(G.boss.hpGhost != null ? G.boss.hpGhost : G.boss.hp)] : null,
-  dailyRank: G.dailyRank, dstat: G.dstat ? { streak: G.dstat.streak, best: G.dstat.best.s, mcombo: G.dstat.mcombo } : null,
+  dailyRank: G.dailyRank,
+  // [R21-WEEKLY] 断言面：wkRank=周榜排行 · week=ISO 周 key · dstat 扩展 streak/best 之外的周摘要
+  wkRank: G.wkRank, week: weekKey(),
+  dstat: G.dstat ? { streak: G.dstat.streak, best: G.dstat.best.s, mcombo: G.dstat.mcombo,
+    week: G.dstat.week ? { key: G.dstat.week.key, n: G.dstat.week.rows.length, best: G.dstat.week.rows.length ? G.dstat.week.rows[0].s : 0 } : null } : null,
   ach: G.ach.slice(), qToast: G.qToast ? G.qToast.msg : null, errStreak: G.errStreak,
   duelRun: G.duelRun ? { seed: G.duelRun.seed, cap: G.duelRun.cap, lv: G.duelRun.lv.slice() } : null,
   shadowRun: G.shadowRun, shadowOn: G.shadowOn, shadowRef: G.shadowRef ? { sc: G.shadowRef.sc, w: G.shadowRef.w, n: Math.floor(G.shadowRef.s.length / 3) } : null,
@@ -6694,6 +6933,7 @@ window.NV_BTN = () => { // [A11Y-T44] 只读按钮矩形：rect=视觉矩形，t
     })
   };
 };
+let shotLast = null; // [R21-CBFLAKE] NV_CHEAT.shot() 上一次落点（连续投放轮换候选位，见 shot 注释；测试钩子专用状态，生产路径零调用）
 window.NV_CHEAT = {
   toast: (m, c) => toast(m || '画质降档 · L1 省电（粒子减半）', c), // [R18-QT3] 测试专用：任意态投放顶部胶囊（toast 避让/层级回归用，生产路径零调用）
   wave: () => { if (G.state === 'playing') startWave(G.wave + 1); }, // [R18-SCAN] 测试专用：走真实 startWave 路径触发扫描线转场
@@ -6707,7 +6947,10 @@ window.NV_CHEAT = {
   unlock: k => unlock(k || 'firststrike'), // [R18b-ACH2] 测试专用：走真实 unlock() 投放成就弹窗（levelup 暂隐/续播断言用，生产路径零调用）
   hp1: () => { if (G.boss) G.boss.hp = 1; },     // 测试专用：残影/连战 BOSS 血量置 1（走真实受击死亡→winGame 路径）
   pk: k => { // 测试专用：投放到离敌我实体最远的候选点的拾取物（色盲拾取调色板断言用）
-    const spots = [[W / 2, H * 0.25], [W * 0.2, H * 0.25], [W * 0.8, H * 0.25], [W * 0.35, H * 0.25], [W * 0.65, H * 0.25]];
+    // [R21-CBFLAKE] 右侧候选 y 从 0.25H 下沉到 0.55H：右上成就弹窗带（inGame 140..194 / 其余 92..196，
+    // x ≥ W-210）与金色 HUD 图标带（y≈84..128）在 844×390 档罩住 (W*0.8, 0.25H)——拾取物落进带内时
+    // probePick 的 16×16 取色窗被弹窗金字/HUD 图标污染，满载 flake 根因之一。0.55H 在三档视口都低于弹窗下缘。
+    const spots = [[W / 2, H * 0.25], [W * 0.2, H * 0.25], [W * 0.8, H * 0.55], [W * 0.35, H * 0.25], [W * 0.65, H * 0.55]];
     let best = spots[0], bd2 = -1;
     for (const s of spots) {
       let d = D2(s[0], s[1], player.x, player.y);
@@ -6717,13 +6960,20 @@ window.NV_CHEAT = {
     pickups.push({ x: best[0], y: best[1], vx: 0, vy: 0, k: k || 'T', life: 11, t: 0 });
   },
   shot: () => { // 测试专用：原地悬停杂兵弹（色盲像素断言用；自动避开敌我实体密集处）
-    const spots = [[W / 2, H * 0.28], [W * 0.2, H * 0.3], [W * 0.8, H * 0.3], [W * 0.35, H * 0.28], [W * 0.65, H * 0.28]];
-    let best = spots[0], bd2 = -1;
+    // [R21-CBFLAKE] 右侧候选同步下沉（0.3H → 0.55H），理由同 pk：避开成就弹窗带与 HUD 图标带。
+    // 连续投放轮换落点（shotLast 记忆上一次候选位，本次排除之）：chaser 类敌是蓝体且持续游走，
+    // 「离实体最远」是选点瞬间的静态判断，敌随后仍会移入弹位——同一静止弹位被驻留敌污染时，
+    // 轮换保证下一发落在不同候选位，probeEB 的调用侧重试才能采样到干净窗。
+    const spots = [[W / 2, H * 0.28], [W * 0.2, H * 0.3], [W * 0.8, H * 0.55], [W * 0.35, H * 0.28], [W * 0.65, H * 0.5]];
+    let best = null, bd2 = -1;
     for (const s of spots) {
+      if (shotLast && s[0] === shotLast[0] && s[1] === shotLast[1]) continue;
       let d = D2(s[0], s[1], player.x, player.y);
       for (const e of enemies) d = Math.min(d, D2(e.x, e.y, s[0], s[1]));
       if (d > bd2) { bd2 = d; best = s; }
     }
+    if (!best) best = spots[0]; // 全部候选都被上一发占用（理论不可达）时回落首候选
+    shotLast = best;
     eb(best[0], best[1], Math.PI / 2, 0, 5, '#ff5577');
     return [best[0], best[1]];
   },
