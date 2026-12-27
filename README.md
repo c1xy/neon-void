@@ -1,5 +1,11 @@
 # NEON VOID · 霓虹虚空
 
+## [竖屏玩新版 · 折跃回声](https://c1xy.github.io/word-quest/sky/neon-void/)
+
+新版支持手机竖屏触控、键鼠和手柄。避开弹幕，召回四秒前的航迹，让过去的自己成为僚机。网页打开就能玩，战绩保存在当前浏览器。经典战役和折跃回声的记录分开保存。
+
+## [继续经典版](https://c1xy.github.io/neon-void/)
+
 零依赖单文件 HTML5 弹幕射击游戏：**`index.html` 一个文件就是全部**（`sw.js` 是唯一的附加文件，
 只负责 PWA 离线缓存）。双击 `index.html` 即玩；WebAudio 实时合成音源，无任何构建/打包步骤。
 

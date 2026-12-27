@@ -1,14 +1,14 @@
 /* NEON VOID · 霓虹虚空 — Service Worker（唯一的附加文件）
-   单文件游戏的离线缓存：stale-while-revalidate，hash 参数不影响命中（# 不发往网络）
+   单文件游戏的离线缓存。在线优先检查更新，断网仍可打开经典版。
    [FIX-SW1] 每次发版必须递增 CACHE 版本号：activate 清掉旧缓存，已打开的旧标签页
    下一次请求即换新版本，避免修复后的代码被旧缓存持续顶住（白屏旧案复发通道） */
-const CACHE = 'neon-void-v20'; // v1.6.0 考试模式与词库扩充：每周挑战（ISO 周种子+限定构筑）· 构筑卡 14→20 与协同标签 · 悬赏码 v4/对决码 v2 · 色盲采样 flake 根治（发版必递增）
+const CACHE = 'neon-void-v21'; // 经典版入口支持折跃回声。仅管理本游戏的缓存。
 const CORE = ['./', './index.html'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
-      .then((c) => c.addAll(CORE).catch(() => {}))
+      .then((c) => c.addAll(CORE.map(path => new Request(path, { cache: 'no-cache' }))).catch(() => {}))
       .then(() => self.skipWaiting())
   );
 });
@@ -16,7 +16,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((ks) => Promise.all(ks.filter((k) => /^neon-void-v\d+$/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -24,21 +24,19 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
-  if (url.origin !== location.origin) return;
-  e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then((hit) => {
-      const net = fetch(e.request).then((res) => {
-        if (res && res.ok) {
-          const cp = res.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, cp)).catch(() => {}); // 配额满时不产生 unhandled rejection
-        }
-        return res;
-      })
-        .catch(() => hit ||
-          // [FIX-SW1] 命中与直连都失败（install 期缓存被吞/配额清理）时降级回首页缓存，
-          // 离线首启不再落到浏览器错误页
-          caches.match('./', { ignoreSearch: true }).then((fb) => fb || Response.error()));
-      return hit || net;
-    })
-  );
+  if (url.origin !== location.origin || !CORE.some(p => new URL(p, self.registration.scope).pathname === url.pathname)) return;
+  const address = url.origin + url.pathname;
+  e.respondWith((async () => {
+    try {
+      const res = await fetch(e.request, { cache: 'no-cache' });
+      if (res.ok) {
+        const next = res.clone();
+        e.waitUntil(caches.open(CACHE).then(c => c.put(address, next)).catch(() => {}));
+      }
+      return res;
+    } catch {
+      const c = await caches.open(CACHE);
+      return await c.match(address) || await c.match('./') || Response.error();
+    }
+  })());
 });

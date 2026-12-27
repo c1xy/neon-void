@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>NEON VOID · 霓虹虚空 — 单文件太空射击</title>
+<title>NEON VOID · 霓虹虚空 — 经典战役与折跃回声</title>
+<meta name="description" content="用键盘或触屏挑战经典战役，或进入新版折跃回声，在竖屏下与四秒前的自己并肩作战。">
 <meta name="description" content="NEON VOID 霓虹虚空 — AI vibecoding 出品的单文件霓虹太空竞技场射击游戏，支持本地双人合作，roguelite 升级构筑，零依赖，双击即玩。">
 <meta name="theme-color" content="#05060f">
 <meta name="mobile-web-app-capable" content="yes">
@@ -32,6 +33,21 @@ body{display:flex;align-items:center;justify-content:center;overflow:hidden;}
 #nv-rotate .nv-rot-t{font-size:22px;font-weight:800;color:#eaf6ff;letter-spacing:4px;}
 #nv-rotate .nv-rot-s{font-size:12px;color:rgba(140,180,230,.75);letter-spacing:2px;}
 @media (orientation:portrait) and (pointer:coarse){#nv-rotate{display:flex;}}
+#nv-echo,.nv-mobile-echo{font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;text-decoration:none;box-sizing:border-box;touch-action:manipulation}
+#nv-echo{display:flex;align-items:center;position:absolute;top:max(12px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));border:1px solid #ff9e62b8;border-radius:8px;background:linear-gradient(120deg,#2b1c23,#11192e);padding:10px 14px;gap:12px;color:#fff5e0;font-weight:700;font-size:clamp(13px,1.22vw,19px);line-height:1.35}
+#nv-echo span{color:#ffaa78;font-size:.84em;letter-spacing:.08em}
+#nv-echo:is(:focus-visible,:hover),.nv-mobile-echo:is(:focus-visible,:hover){outline:2px solid #a2fff9;outline-offset:3px}
+#nv-rotate{overflow:auto;gap:12px;text-align:center;padding:10px;box-sizing:border-box}
+.nv-mobile-echo{position:relative;display:flex;flex-direction:column;justify-content:end;align-items:center;width:min(88vw,47vh,420px);height:min(110vw,55vh,500px);min-height:216px;margin:0 auto 10px;overflow:hidden;border-radius:22px;border:1px solid #ffad8580;background:linear-gradient(0deg,#0b1128 0%,#0a1226cb 20%,transparent 59%),url("/word-quest/sky/assets/eclipse.71202614d2a8.webp") 58% 40%/cover,#0b152e;padding:6% 12px;color:#fff;box-shadow:0 13px 60px #0e2035}
+.nv-mobile-echo span{font:800 11px/1.5 ui-monospace,monospace;letter-spacing:.22em;color:#8ffbe6}
+.nv-mobile-echo strong{font-size:clamp(24px,7.6vw,39px);font-weight:900;letter-spacing:.09em;margin:4px 0 16px}
+.nv-mobile-echo b{color:#160c07;background:linear-gradient(115deg,#ffc080,#ff7943);font-size:clamp(15px,4.2vw,21px);padding:12px 22px;border-radius:9px}
+#nv-rotate:has(.nv-mobile-echo:not([hidden])) .nv-rot-ico{display:none}
+#nv-rotate:has(.nv-mobile-echo:not([hidden])) .nv-rot-t{font-size:16px;letter-spacing:.08em;color:#e8edfa}
+#nv-rotate .nv-rot-s{line-height:1.5;letter-spacing:.06em}
+#nv-echo[hidden],.nv-mobile-echo[hidden]{display:none}
+@media(max-height:520px) and (orientation:landscape){#nv-echo{top:max(6px,env(safe-area-inset-top));left:max(7px,env(safe-area-inset-left));padding:7px 10px;gap:6px;font-size:12px}}
+@media(max-height:485px) and (orientation:portrait){.nv-mobile-echo{padding-block:13px;min-height:192px;margin:0}.nv-mobile-echo strong{margin:2px 0 8px}.nv-mobile-echo b{padding:9px 12px}}
 </style>
 </head>
 <body>
@@ -40,12 +56,14 @@ body{display:flex;align-items:center;justify-content:center;overflow:hidden;}
     <canvas id="nv-canvas" role="img" aria-label="霓虹虚空 NEON VOID — 太空竞技场射击游戏"></canvas>
     <div class="nv-scan" aria-hidden="true"></div>
     <div class="nv-vig" aria-hidden="true"></div>
+    <a id="nv-echo" href="/word-quest/sky/neon-void/" aria-label="进入新版折跃回声"><span>新版</span> 折跃回声 ↗</a>
   </div>
 </div>
-<div id="nv-rotate" aria-hidden="true">
-  <div class="nv-rot-ico">⟳</div>
-  <div class="nv-rot-t">请横屏游玩</div>
-  <div class="nv-rot-s">ROTATE YOUR DEVICE · 霓虹虚空为横屏设计</div>
+<div id="nv-rotate">
+  <a class="nv-mobile-echo" href="/word-quest/sky/neon-void/"><span>NEON VOID</span><strong>折跃回声</strong><b>竖屏玩新版　→</b></a>
+  <div class="nv-rot-ico" aria-hidden="true">⟳</div>
+  <div class="nv-rot-t">经典版请横屏游玩</div>
+  <div class="nv-rot-s">经典版与新版分别在本机保存战绩</div>
 </div>
 <style>
 #neon-void-root{width:var(--nv-w,100%);font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;-webkit-user-select:none;user-select:none;}
@@ -89,6 +107,7 @@ const COL = {
 const root  = document.getElementById('neon-void-root');
 const stage = root.querySelector('.nv-stage');
 const cv    = document.getElementById('nv-canvas');
+const echoLink = document.getElementById('nv-echo'), portraitLink = document.querySelector('.nv-mobile-echo');
 const ctx   = cv.getContext('2d');
 
 /* ================= state ================= */
@@ -6511,6 +6530,10 @@ function handleKey(code) {
   }
 }
 window.addEventListener('keydown', (e) => {
+  if (e.target === echoLink || e.target === portraitLink) {
+    if (e.code === 'Enter' || e.code === 'Tab') return;
+    e.target.blur();
+  }
   if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
@@ -6665,6 +6688,8 @@ function schedule() { if (useTimeout) setTimeout(() => frame(performance.now()),
 setInterval(() => { if (performance.now() - lastFrameAt > 400) useTimeout = true; }, 700);
 function frame(now) {
   lastFrameAt = performance.now();
+  const hideEcho = G.state !== 'title' || G.tStage !== 'mode';
+  if (echoLink.hidden !== hideEcho) echoLink.hidden = portraitLink.hidden = hideEcho;
   cv.style.cursor = G.state === 'playing' ? 'none' : 'pointer';
   // [FIX-LOOP1] useTimeout 单向锁存的复位：后台/大间隔帧不计数；页面可见且连续 120 帧
   // 间隔正常（约 2s）就切回 rAF 恢复 vsync 对齐。若 rAF 真的仍停摆，心跳计时器 ~1s 内
@@ -6861,7 +6886,7 @@ window.addEventListener('hashchange', () => {
 });
 // PWA 离线缓存：sw.js 是唯一附加文件，file:// 下不注册（双击即玩不受影响）
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-  window.addEventListener('load', () => { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {} });
+  window.addEventListener('load', () => { try { navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}); } catch (e) {} });
 }
 schedule();
 /* [NV-DBG] 只读自检钩子：验收脚本用（快照战场/升级序列、注入测试输入）。不参与任何游戏逻辑，
